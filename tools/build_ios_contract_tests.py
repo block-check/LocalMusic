@@ -31,6 +31,11 @@ SUITES = {
 
 def build_suite(suite, sdk, clang, linker, ldid):
     name, sources = SUITES[suite]
+    inputs = [ROOT / relative for relative in sources]
+    inputs.extend(sorted((ROOT / 'App').glob('*.h')))
+    inputs.append(ROOT / 'tests/host/include/dispatch/dispatch.h')
+    source_hashes = {str(path.relative_to(ROOT)): hashlib.sha256(path.read_bytes()).hexdigest()
+                     for path in inputs}
     out = ROOT / 'build/ios-contract-tests' / suite
     out.mkdir(parents=True, exist_ok=True)
     include = out / 'include/dispatch'
@@ -53,10 +58,14 @@ def build_suite(suite, sdk, clang, linker, ldid):
                     '-lSystem', '-lobjc', '-framework', 'Foundation'], check=True)
     executable.chmod(0o755)
     subprocess.run([ldid, '-S', str(executable)], check=True)
+    for relative, expected in source_hashes.items():
+        if hashlib.sha256((ROOT / relative).read_bytes()).hexdigest() != expected:
+            raise RuntimeError('Source changed during native test build: ' + relative)
     manifest = {
         'suite': suite, 'executable': executable.name,
         'status': 'BUILT_NOT_RUN_ON_IOS', 'architecture': 'armv7', 'minimum_ios': '6.0',
         'sources': sources, 'sha256': hashlib.sha256(executable.read_bytes()).hexdigest(),
+        'source_sha256': source_hashes,
         'limitations': ['Not executed on an iOS device or emulator.',
                         'Synchronous GCD adapter; production asynchronous scheduling is not tested.',
                         'Fixtures replace networking/token storage; no real credentials are used.',

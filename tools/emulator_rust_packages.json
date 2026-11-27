@@ -1,0 +1,32 @@
+[
+  {
+    "name": "rustc-1.91",
+    "version": "1.91.1+dfsg~24.04-0ubuntu0.24.04.3",
+    "file": "rustc-1.91_1.91.1+dfsg~24.04-0ubuntu0.24.04.3_amd64.deb",
+    "sha256": "cf36e7988260d31c171b7a7b1f5bdeadb38bdedbe2e5d690464a8fa5aa144710"
+  },
+  {
+    "name": "libstd-rust-1.91",
+    "version": "1.91.1+dfsg~24.04-0ubuntu0.24.04.3",
+    "file": "libstd-rust-1.91_1.91.1+dfsg~24.04-0ubuntu0.24.04.3_amd64.deb",
+    "sha256": "b9961d195dddd16f35e2f99c626bbe4ca005b4fa741abbb27bbd35dd06a79a86"
+  },
+  {
+    "name": "cargo-1.91",
+    "version": "1.91.1+dfsg~24.04-0ubuntu0.24.04.3",
+    "file": "cargo-1.91_1.91.1+dfsg~24.04-0ubuntu0.24.04.3_amd64.deb",
+    "sha256": "13bf8d42ac242abefeea40eb67921f9e6f697318e5e0f7fc320abf3f75fcb7f9"
+  },
+  {
+    "name": "libstd-rust-1.91-dev",
+    "version": "1.91.1+dfsg~24.04-0ubuntu0.24.04.3",
+    "file": "libstd-rust-1.91-dev_1.91.1+dfsg~24.04-0ubuntu0.24.04.3_amd64.deb",
+    "sha256": "7fb55a5a1935037bb7d1e2e675cb2dc0e4ac88f351c2d8aba712285a94ef0fb1"
+  },
+  {
+    "name": "libssh2-1t64",
+    "version": "1.11.0-4.1ubuntu0.24.04.4",
+    "file": "libssh2-1t64_1.11.0-4.1ubuntu0.24.04.4_amd64.deb",
+    "sha256": "c3008467513498b6db729b142ea01d766379797e67f9b9348c131d132678253c"
+  }
+]

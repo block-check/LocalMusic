@@ -1,0 +1,11 @@
+--- a/crates/lighttouch-firmware/src/k48_recipe.rs
++++ b/crates/lighttouch-firmware/src/k48_recipe.rs
+@@ -110,7 +110,7 @@
+             gid_components: Vec::new(),
+             ramdisk: None,
+             ident: None,
+-            oneshot_timeout: 900.0,
++            oneshot_timeout: 3600.0,
+         })
+     }
+ 
