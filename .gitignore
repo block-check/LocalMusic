@@ -1,0 +1,6 @@
+build/
+audit/
+*.ipa
+*.sdk/
+__pycache__/
+*.pyc
