@@ -54,7 +54,7 @@ static NSArray *LMCatalogTracks(id records, BOOL wrappers) {
 }
 - (void)artistTracksForID:(NSString *)artistID completion:(LMAPICompletion)completion {
     artistID = LMCatalogID(artistID);
-    if (!artistID) { LMCatalogReject(completion, @"Не указан исполнитель."); return; }
+    if (!artistID) { LMCatalogReject(completion, @"No artist specified."); return; }
     [self artistID:artistID page:0 seen:0 accumulated:[NSMutableArray array] completion:completion];
 }
 - (void)artistID:(NSString *)artistID page:(NSUInteger)page seen:(NSUInteger)seen accumulated:(NSMutableArray *)tracks completion:(LMAPICompletion)completion {
@@ -63,37 +63,37 @@ static NSArray *LMCatalogTracks(id records, BOOL wrappers) {
         if (error) { if (completion) completion(nil, error); return; }
         id records = [result isKindOfClass:[NSDictionary class]] ? [result objectForKey:@"tracks"] : nil;
         NSArray *batch = LMCatalogTracks(records, NO);
-        if (!batch || [records count] > 50) { if (completion) completion(nil, LMCatalogError(@"Некорректный список треков исполнителя.")); return; }
+        if (!batch || [records count] > 50) { if (completion) completion(nil, LMCatalogError(@"Invalid artist track list.")); return; }
         [tracks addObjectsFromArray:batch];
         id pager = [result objectForKey:@"pager"];
         id total = [pager isKindOfClass:[NSDictionary class]] ? [pager objectForKey:@"total"] : nil;
         if ((pager && ![pager isKindOfClass:[NSDictionary class]]) ||
             (total && (![total isKindOfClass:[NSNumber class]] || [total longLongValue] < 0))) {
-            if (completion) completion(nil, LMCatalogError(@"Некорректная пагинация исполнителя.")); return;
+            if (completion) completion(nil, LMCatalogError(@"Invalid artist pagination.")); return;
         }
         NSUInteger nextSeen = seen + [records count];
         BOOL more = [total isKindOfClass:[NSNumber class]] && [total unsignedLongLongValue] > nextSeen && [records count] > 0;
-        if (more && page >= 19) { if (completion) completion(nil, LMCatalogError(@"Дискография слишком большая для одной загрузки. Найдите нужный трек через поиск.")); return; }
+        if (more && page >= 19) { if (completion) completion(nil, LMCatalogError(@"This discography is too large to load at once. Use search to find a track.")); return; }
         if (more) [self artistID:artistID page:page + 1 seen:nextSeen accumulated:tracks completion:completion];
         else if (completion) completion([[tracks copy] autorelease], nil);
     }];
 }
 - (void)albumTracksForID:(NSString *)albumID completion:(LMAPICompletion)completion {
     albumID = LMCatalogID(albumID);
-    if (!albumID) { LMCatalogReject(completion, @"Не указан альбом."); return; }
+    if (!albumID) { LMCatalogReject(completion, @"No album specified."); return; }
     NSString *path = [NSString stringWithFormat:@"/albums/%@/with-tracks", LMCatalogEscape(albumID)];
     [[LMAPIClient sharedClient] requestPath:path completion:^(id result, NSError *error) {
         if (error) { if (completion) completion(nil, error); return; }
         id volumes = [result isKindOfClass:[NSDictionary class]] ? [result objectForKey:@"volumes"] : nil;
         if (![volumes isKindOfClass:[NSArray class]] || [volumes count] > 1000) {
-            if (completion) completion(nil, LMCatalogError(@"Некорректный список дисков альбома.")); return;
+            if (completion) completion(nil, LMCatalogError(@"Invalid album disc list.")); return;
         }
         NSMutableArray *flattened = [NSMutableArray array];
         NSUInteger scanned = 0;
         for (id volume in volumes) {
             NSArray *tracks = LMCatalogTracks(volume, NO);
             if (!tracks || [volume count] > 10000 - scanned) {
-                if (completion) completion(nil, LMCatalogError(@"Некорректный или слишком большой альбом.")); return;
+                if (completion) completion(nil, LMCatalogError(@"The album is invalid or too large.")); return;
             }
             scanned += [volume count];
             [flattened addObjectsFromArray:tracks];
@@ -103,22 +103,22 @@ static NSArray *LMCatalogTracks(id records, BOOL wrappers) {
 }
 - (void)playlistTracksForUserID:(NSString *)userID kind:(NSString *)kind completion:(LMAPICompletion)completion {
     userID = LMCatalogID(userID); kind = LMCatalogID(kind);
-    if (!userID || !kind) { LMCatalogReject(completion, @"Не указан плейлист или его владелец."); return; }
+    if (!userID || !kind) { LMCatalogReject(completion, @"No playlist or owner specified."); return; }
     NSString *path = [NSString stringWithFormat:@"/users/%@/playlists/%@", LMCatalogEscape(userID), LMCatalogEscape(kind)];
     [[LMAPIClient sharedClient] requestPath:path completion:^(id result, NSError *error) {
         if (error) { if (completion) completion(nil, error); return; }
         NSArray *tracks = LMCatalogTracks([result isKindOfClass:[NSDictionary class]] ? [result objectForKey:@"tracks"] : nil, YES);
-        if (completion) completion(tracks, tracks ? nil : LMCatalogError(@"Некорректное содержимое плейлиста."));
+        if (completion) completion(tracks, tracks ? nil : LMCatalogError(@"Invalid playlist contents."));
     }];
 }
 - (void)playlistsForUserID:(NSString *)userID completion:(LMAPICompletion)completion {
     userID = LMCatalogID(userID);
-    if (!userID) { LMCatalogReject(completion, @"Не указан аккаунт."); return; }
+    if (!userID) { LMCatalogReject(completion, @"No account specified."); return; }
     NSString *path = [NSString stringWithFormat:@"/users/%@/playlists/list", LMCatalogEscape(userID)];
     [[LMAPIClient sharedClient] requestPath:path completion:^(id result, NSError *error) {
         if (error) { if (completion) completion(nil, error); return; }
         if (![result isKindOfClass:[NSArray class]] || [result count] > 10000) {
-            if (completion) completion(nil, LMCatalogError(@"Некорректный список плейлистов.")); return;
+            if (completion) completion(nil, LMCatalogError(@"Invalid playlist list.")); return;
         }
         NSMutableArray *playlists = [NSMutableArray array];
         for (id playlist in result) if ([playlist isKindOfClass:[NSDictionary class]] && LMCatalogID([playlist objectForKey:@"kind"])) [playlists addObject:playlist];
@@ -126,7 +126,7 @@ static NSArray *LMCatalogTracks(id records, BOOL wrappers) {
     }];
 }
 - (void)waveTracksAfterID:(NSString *)trackID completion:(LMAPICompletion)completion {
-    if (trackID && !LMCatalogID(trackID)) { LMCatalogReject(completion, @"Некорректный предыдущий трек волны."); return; }
+    if (trackID && !LMCatalogID(trackID)) { LMCatalogReject(completion, @"Invalid previous Wave track."); return; }
     /* Original verified station GET fallback (0x64ace, 0x64b02), without
      * inventing POST session/feedback semantics or copying OAuth app secrets. */
     NSString *path = @"/rotor/station/user%3Aonyourwave/tracks?settings2=true";
@@ -134,7 +134,7 @@ static NSArray *LMCatalogTracks(id records, BOOL wrappers) {
     [[LMAPIClient sharedClient] requestPath:path completion:^(id result, NSError *error) {
         if (error) { if (completion) completion(nil, error); return; }
         NSArray *tracks = LMCatalogTracks([result isKindOfClass:[NSDictionary class]] ? [result objectForKey:@"sequence"] : nil, YES);
-        if (completion) completion(tracks, tracks ? nil : LMCatalogError(@"Яндекс вернул неподдерживаемый ответ волны."));
+        if (completion) completion(tracks, tracks ? nil : LMCatalogError(@"Yandex returned an unsupported Wave response."));
     }];
 }
 @end

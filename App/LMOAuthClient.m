@@ -81,7 +81,7 @@ static BOOL LMStoreExpiry(NSDate *expiry, NSError **error) {
         [add setObject:(id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly forKey:(id)kSecAttrAccessible];
         status = SecItemAdd((CFDictionaryRef)add, NULL);
     }
-    if (status != errSecSuccess && error) *error = LMAuthError(9, @"Не удалось сохранить срок действия в Связке ключей.");
+    if (status != errSecSuccess && error) *error = LMAuthError(9, @"Could not save the expiration date in Keychain.");
     return status == errSecSuccess;
 }
 
@@ -103,7 +103,7 @@ static BOOL LMStoreExpiry(NSDate *expiry, NSError **error) {
     _codeHandler = codeHandler ? Block_copy(codeHandler) : NULL;
     _completion = completion ? Block_copy(completion) : NULL;
     unsigned char random[16];
-    if (SecRandomCopyBytes(kSecRandomDefault, sizeof(random), random) != errSecSuccess) { [self finish:LMAuthError(1, @"Не удалось создать идентификатор устройства.")]; return; }
+    if (SecRandomCopyBytes(kSecRandomDefault, sizeof(random), random) != errSecSuccess) { [self finish:LMAuthError(1, @"Could not create a device identifier.")]; return; }
     NSMutableString *device = [NSMutableString string];
     for (NSUInteger i = 0; i < sizeof(random); i++) [device appendFormat:@"%02x", random[i]];
     [self sendPath:@"/device/code" fields:[NSDictionary dictionaryWithObjectsAndKeys:LMClientID, @"client_id", device, @"device_id", @"LocalMusic · iPhone", @"device_name", nil] generation:_generation initial:YES];
@@ -122,25 +122,25 @@ static BOOL LMStoreExpiry(NSDate *expiry, NSError **error) {
         completed = YES;
         if (!_active || generation != _generation) return;
         [_operation release]; _operation = nil;
-        if (transportError) { [self finish:LMAuthError(2, @"Не удалось связаться с Яндексом. Проверьте сеть и повторите вход.")]; return; }
-        if (![data isKindOfClass:[NSData class]] || data.length > 65536) { [self finish:LMAuthError(3, @"Неподдерживаемый ответ авторизации.")]; return; }
+        if (transportError) { [self finish:LMAuthError(2, @"Could not connect to Yandex. Check your network and sign in again.")]; return; }
+        if (![data isKindOfClass:[NSData class]] || data.length > 65536) { [self finish:LMAuthError(3, @"Unsupported authorization response.")]; return; }
         id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
-        if (![json isKindOfClass:[NSDictionary class]]) { [self finish:LMAuthError(3, @"Неподдерживаемый ответ авторизации.")]; return; }
+        if (![json isKindOfClass:[NSDictionary class]]) { [self finish:LMAuthError(3, @"Unsupported authorization response.")]; return; }
         id oauthError = [json objectForKey:@"error"];
         if (oauthError) {
             if (!initial && [oauthError isKindOfClass:[NSString class]] &&
                 ([oauthError isEqualToString:@"authorization_pending"] || [oauthError isEqualToString:@"slow_down"])) {
                 if ([oauthError isEqualToString:@"slow_down"]) _interval += 5.0;
-                if ([_expires compare:[self now]] != NSOrderedDescending) { [self finish:LMAuthError(4, @"Код истёк. Начните вход заново.")]; return; }
+                if ([_expires compare:[self now]] != NSOrderedDescending) { [self finish:LMAuthError(4, @"The code has expired. Sign in again.")]; return; }
                 [_nextPoll release]; _nextPoll = [[[self now] dateByAddingTimeInterval:_interval] retain];
                 [self schedulePoll]; return;
             }
-            NSString *message = [oauthError isEqual:@"access_denied"] ? @"Доступ не разрешён. Вход отменён." :
-                [oauthError isEqual:@"expired_token"] ? @"Код истёк. Начните вход заново." :
-                [oauthError isEqual:@"invalid_client"] ? @"Яндекс отклонил профиль приложения. Нужна обновлённая версия клиента." : @"Яндекс отклонил авторизацию. Повторите вход.";
+            NSString *message = [oauthError isEqual:@"access_denied"] ? @"Access was denied. Sign-in cancelled." :
+                [oauthError isEqual:@"expired_token"] ? @"The code has expired. Sign in again." :
+                [oauthError isEqual:@"invalid_client"] ? @"Yandex rejected the application profile. Update the app." : @"Yandex rejected authorization. Sign in again.";
             [self finish:LMAuthError(5, message)]; return;
         }
-        if (response.statusCode != 200) { [self finish:LMAuthError(3, @"Неподдерживаемый ответ авторизации.")]; return; }
+        if (response.statusCode != 200) { [self finish:LMAuthError(3, @"Unsupported authorization response.")]; return; }
         double seconds = 0;
         if (initial) {
             id code = [json objectForKey:@"device_code"], user = [json objectForKey:@"user_code"], address = [json objectForKey:@"verification_url"];
@@ -149,7 +149,7 @@ static BOOL LMStoreExpiry(NSDate *expiry, NSError **error) {
                 !LMAuthVerificationURL(address) ||
                 !LMAuthSeconds([json objectForKey:@"expires_in"], 86400, &seconds) ||
                 ([json objectForKey:@"interval"] && !LMAuthSeconds([json objectForKey:@"interval"], 300, &interval))) {
-                [self finish:LMAuthError(3, @"Неподдерживаемый код авторизации.")]; return;
+                [self finish:LMAuthError(3, @"Unsupported authorization code.")]; return;
             }
             _deviceCode = [code copy]; _interval = MAX(1, interval);
             _expires = [[[self now] dateByAddingTimeInterval:seconds] retain];
@@ -163,7 +163,7 @@ static BOOL LMStoreExpiry(NSDate *expiry, NSError **error) {
             id token = [json objectForKey:@"access_token"], type = [json objectForKey:@"token_type"];
             if (!LMAuthString(token, 8192) || ![type isKindOfClass:[NSString class]] || [type caseInsensitiveCompare:@"bearer"] != NSOrderedSame ||
                 !LMAuthSeconds([json objectForKey:@"expires_in"], 10.0 * 366 * 86400, &seconds) ||
-                [_expires compare:[self now]] != NSOrderedDescending) { [self finish:LMAuthError(3, @"Неподдерживаемый токен авторизации.")]; return; }
+                [_expires compare:[self now]] != NSOrderedDescending) { [self finish:LMAuthError(3, @"Unsupported authorization token.")]; return; }
             NSString *previous = [[LMCredentials token] copy];
             NSError *storage = nil;
             BOOL stored = [LMCredentials setToken:token error:&storage];
@@ -172,7 +172,7 @@ static BOOL LMStoreExpiry(NSDate *expiry, NSError **error) {
                 stored = NO;
             }
             [previous release];
-            [self finish:stored ? nil : LMAuthError(9, @"Не удалось сохранить токен в Связке ключей.")];
+            [self finish:stored ? nil : LMAuthError(9, @"Could not save the token in Keychain.")];
         }
     }];
     if (!completed && _active && generation == _generation) _operation = [operation retain];
@@ -186,7 +186,7 @@ static BOOL LMStoreExpiry(NSDate *expiry, NSError **error) {
 - (void)pollTimer:(NSTimer *)timer { [self pollNow]; }
 - (void)pollNow {
     if (!_active || !_deviceCode) return;
-    if ([_expires compare:[self now]] != NSOrderedDescending) { [self finish:LMAuthError(4, @"Код истёк. Начните вход заново.")]; return; }
+    if ([_expires compare:[self now]] != NSOrderedDescending) { [self finish:LMAuthError(4, @"The code has expired. Sign in again.")]; return; }
     if (_operation) return;
     if ([_nextPoll compare:[self now]] == NSOrderedDescending) { [self schedulePoll]; return; }
     [_timer invalidate]; [_timer release]; _timer = nil;
@@ -205,7 +205,7 @@ static BOOL LMStoreExpiry(NSDate *expiry, NSError **error) {
 }
 - (void)cancel {
     if (![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(), ^{ [self cancel]; }); return; }
-    [self finish:LMAuthError(NSURLErrorCancelled, @"Вход отменён.")];
+    [self finish:LMAuthError(NSURLErrorCancelled, @"Sign-in cancelled.")];
 }
 - (void)dealloc {
     _active = NO; ++_generation;

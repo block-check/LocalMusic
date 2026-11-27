@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import zipfile
 
+from signing import sign_app
+
 ROOT = Path(__file__).resolve().parents[1]
 BIN = ROOT / 'toolchain/linux/iphone/bin'
 SDK = ROOT / 'toolchain/iPhoneOS6.1.sdk'
@@ -57,7 +59,8 @@ def main():
         shutil.copy2(icon, app / icon.name)
     if (ROOT / 'App/Assets').is_dir():
         shutil.copytree(ROOT / 'App/Assets', app / 'Assets', dirs_exist_ok=True)
-    subprocess.run([str(BIN / 'ldid'), '-S', str(exe)], check=True)
+    entitlements = sign_app(BIN / 'ldid', exe, info['CFBundleIdentifier'],
+                            out / 'signing-entitlements.plist')
     if inputs != {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in checked_sources}:
         raise RuntimeError('Smoke sources changed during build; rerun after edits finish')
     ipa = out / (name + '.ipa')
@@ -66,7 +69,7 @@ def main():
             if file.is_file():
                 archive.write(file, file.relative_to(out))
     manifest = dict(ipa_sha256=hashlib.sha256(ipa.read_bytes()).hexdigest(), profile_instrumentation=args.profile,
-                    source_sha256=inputs,
+                    source_sha256=inputs, signing_entitlements=entitlements,
                     device_status='NOT_TESTED_ON_IOS')
     (out / 'build-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
     print('Built, NOT RUN:', ipa)

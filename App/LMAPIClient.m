@@ -39,9 +39,9 @@ static BOOL LMValidURL(NSURL *url, BOOL authenticated) {
 @implementation LMRequest
 + (void)startURL:(NSURL *)url authenticated:(BOOL)authenticated json:(BOOL)json completion:(LMAPICompletion)completion {
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (!LMValidURL(url, authenticated)) { if (completion) completion(nil, LMError(1, @"Небезопасный адрес запроса отклонён.")); return; }
+        if (!LMValidURL(url, authenticated)) { if (completion) completion(nil, LMError(1, @"An unsafe request address was rejected.")); return; }
         NSString *token = authenticated ? [LMCredentials token] : nil;
-        if (authenticated && ![token length]) { if (completion) completion(nil, LMError(2, @"Сначала добавьте OAuth-токен.")); return; }
+        if (authenticated && ![token length]) { if (completion) completion(nil, LMError(2, @"Add an OAuth token first.")); return; }
         NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
         [request setValue:json ? @"application/json" : @"application/xml,text/xml" forHTTPHeaderField:@"Accept"];
         if (authenticated) [request setValue:[@"OAuth " stringByAppendingString:token] forHTTPHeaderField:@"Authorization"];
@@ -50,10 +50,10 @@ static BOOL LMValidURL(NSURL *url, BOOL authenticated) {
             if (error) { if (completion) completion(nil, error); return; }
             if (!json) { if (completion) completion(data, nil); return; }
             id envelope = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
-            if (![envelope isKindOfClass:[NSDictionary class]]) { if (completion) completion(nil, LMError(6, @"Сервер вернул неподдерживаемый JSON.")); return; }
-            if ([envelope objectForKey:@"error"]) { if (completion) completion(nil, LMError(7, @"Яндекс вернул ошибку API. Проверьте права доступа и подписку.")); return; }
+            if (![envelope isKindOfClass:[NSDictionary class]]) { if (completion) completion(nil, LMError(6, @"The server returned unsupported JSON.")); return; }
+            if ([envelope objectForKey:@"error"]) { if (completion) completion(nil, LMError(7, @"Yandex returned an API error. Check your access permissions and subscription.")); return; }
             id result = [envelope objectForKey:@"result"];
-            if (!result || result == [NSNull null]) { if (completion) completion(nil, LMError(8, @"В ответе API нет результата.")); return; }
+            if (!result || result == [NSNull null]) { if (completion) completion(nil, LMError(8, @"The API response contains no result.")); return; }
             if (completion) completion(result, nil);
         }];
     });
@@ -72,7 +72,7 @@ static BOOL LMValidURL(NSURL *url, BOOL authenticated) {
 
 @implementation LMDownloadXML
 - (NSURL *)streamURLFromData:(NSData *)data error:(NSError **)error {
-    if ([data length] > 1024 * 1024) { if (error) *error = LMError(9, @"Слишком большой ответ загрузки."); return nil; }
+    if ([data length] > 1024 * 1024) { if (error) *error = LMError(9, @"The download response is too large."); return nil; }
     _fields = [[NSMutableDictionary alloc] init];
     NSXMLParser *parser = [[[NSXMLParser alloc] initWithData:data] autorelease];
     parser.delegate = self;
@@ -84,7 +84,7 @@ static BOOL LMValidURL(NSURL *url, BOOL authenticated) {
         [host rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-"] invertedSet]].location != NSNotFound ||
         [timestamp rangeOfCharacterFromSet:[[NSCharacterSet decimalDigitCharacterSet] invertedSet]].location != NSNotFound ||
         [path rangeOfCharacterFromSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].location != NSNotFound || [path rangeOfString:@"#"].location != NSNotFound) {
-        if (error) *error = LMError(9, @"Неподдерживаемый формат ответа загрузки."); return nil;
+        if (error) *error = LMError(9, @"Unsupported download response format."); return nil;
     }
     /* Legacy MP3 URL construction independently implemented from the documented
      * algorithm in MarshalX/yandex-music-api/yandex_music/download_info.py.
@@ -96,7 +96,7 @@ static BOOL LMValidURL(NSURL *url, BOOL authenticated) {
     NSMutableString *signature = [NSMutableString string];
     for (NSUInteger i = 0; i < CC_MD5_DIGEST_LENGTH; i++) [signature appendFormat:@"%02x", digest[i]];
     NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"https://%@/get-mp3/%@/%@%@", host, signature, timestamp, path]];
-    if (!LMValidURL(url, NO)) { if (error) *error = LMError(10, @"Неизвестный сервер аудио отклонён."); return nil; }
+    if (!LMValidURL(url, NO)) { if (error) *error = LMError(10, @"An unknown audio server was rejected."); return nil; }
     return url;
 }
 - (void)parser:(NSXMLParser *)parser didStartElement:(NSString *)name namespaceURI:(NSString *)uri qualifiedName:(NSString *)qualified attributes:(NSDictionary *)attributes {
@@ -136,7 +136,7 @@ static BOOL LMValidURL(NSURL *url, BOOL authenticated) {
 - (void)searchText:(NSString *)text type:(NSString *)type completion:(LMAPICompletion)completion {
     NSArray *allowed = [NSArray arrayWithObjects:@"tracks", @"artists", @"albums", @"playlists", nil];
     if (![allowed containsObject:type] || ![text isKindOfClass:[NSString class]] || ![text length]) {
-        dispatch_async(dispatch_get_main_queue(), ^{ if (completion) completion(nil, LMError(11, @"Введите поисковый запрос.")); }); return;
+        dispatch_async(dispatch_get_main_queue(), ^{ if (completion) completion(nil, LMError(11, @"Enter a search query.")); }); return;
     }
     NSString *apiType = [[NSDictionary dictionaryWithObjectsAndKeys:@"track", @"tracks", @"artist", @"artists", @"album", @"albums", @"playlist", @"playlists", nil] objectForKey:type];
     [self requestPath:[NSString stringWithFormat:@"/search?text=%@&type=%@&page=0&playlist-in-best=true", LMEscape(text), apiType] completion:completion];
@@ -148,7 +148,7 @@ static BOOL LMValidURL(NSURL *url, BOOL authenticated) {
     NSMutableArray *ids = [NSMutableArray array];
     for (id item in trackIDs) if ([item isKindOfClass:[NSString class]] || [item isKindOfClass:[NSNumber class]]) [ids addObject:[item description]];
     if (![ids count] || [ids count] > 100) {
-        dispatch_async(dispatch_get_main_queue(), ^{ if (completion) completion(nil, LMError(12, @"За один запрос можно получить от 1 до 100 треков.")); }); return;
+        dispatch_async(dispatch_get_main_queue(), ^{ if (completion) completion(nil, LMError(12, @"Each request must contain between 1 and 100 tracks.")); }); return;
     }
     [self requestPath:[NSString stringWithFormat:@"/tracks?track-ids=%@", LMEscape([ids componentsJoinedByString:@","])] completion:completion];
 }
@@ -172,9 +172,9 @@ static BOOL LMValidURL(NSURL *url, BOOL authenticated) {
             if (!selected || [[item objectForKey:@"bitrateInKbps"] integerValue] < [[selected objectForKey:@"bitrateInKbps"] integerValue]) selected = item;
         }
         NSString *info = [selected objectForKey:@"downloadInfoUrl"];
-        if (![info isKindOfClass:[NSString class]]) { if (completion) completion(nil, LMError(13, @"Нет доступного MP3. Проверьте подписку и доступность трека.")); return; }
+        if (![info isKindOfClass:[NSString class]]) { if (completion) completion(nil, LMError(13, @"No MP3 is available. Check your subscription and track availability.")); return; }
         NSURL *url = [NSURL URLWithString:info];
-        if (!LMValidURL(url, NO)) { if (completion) completion(nil, LMError(10, @"Неизвестный или незащищённый сервер загрузки отклонён.")); return; }
+        if (!LMValidURL(url, NO)) { if (completion) completion(nil, LMError(10, @"An unknown or insecure download server was rejected.")); return; }
         if ([[selected objectForKey:@"direct"] boolValue]) { if (completion) completion(url, nil); return; }
         [LMRequest startURL:url authenticated:NO json:NO completion:^(id data, NSError *downloadError) {
             if (downloadError) { if (completion) completion(nil, downloadError); return; }

@@ -38,7 +38,7 @@
     self.navigationItem.rightBarButtonItem = [[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemRefresh target:self action:@selector(reloadLibrary)] autorelease];
     _searchBar = [[UISearchBar alloc] initWithFrame:CGRectMake(0, 0, 320, 44)];
     _searchBar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    _searchBar.placeholder = @"Поиск по имени файла";
+    _searchBar.placeholder = @"Search filenames";
     _searchBar.delegate = self;
     _searchBar.showsCancelButton = YES;
     self.tableView.tableHeaderView = _searchBar;
@@ -48,9 +48,9 @@
     _statusLabel.textAlignment = NSTextAlignmentCenter;
     _statusLabel.font = [UIFont systemFontOfSize:14];
     self.tableView.tableFooterView = _statusLabel;
-    UIBarButtonItem *previous = [LMVisualAssets buttonWithAsset:@"player_prev" label:@"Предыдущий трек" target:self action:@selector(previousTrack)];
+    UIBarButtonItem *previous = [LMVisualAssets buttonWithAsset:@"player_prev" label:@"Previous track" target:self action:@selector(previousTrack)];
     _playButton = [[LMVisualAssets playPauseButtonWithTarget:self action:@selector(togglePlayback)] retain];
-    UIBarButtonItem *next = [LMVisualAssets buttonWithAsset:@"player_next" label:@"Следующий трек" target:self action:@selector(nextTrack)];
+    UIBarButtonItem *next = [LMVisualAssets buttonWithAsset:@"player_next" label:@"Next track" target:self action:@selector(nextTrack)];
     UIBarButtonItem *space = [[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:NULL] autorelease];
     UIBarButtonItem *space2 = [[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:NULL] autorelease];
     self.toolbarItems = [NSArray arrayWithObjects:previous, space, _playButton, space2, next, nil];
@@ -59,7 +59,7 @@
 }
 
 - (void)showError:(NSString *)message {
-    UIAlertView *alert = [[[UIAlertView alloc] initWithTitle:@"Не удалось воспроизвести" message:message delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] autorelease];
+    UIAlertView *alert = [[[UIAlertView alloc] initWithTitle:@"Unable to play" message:message delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] autorelease];
     [alert show];
 }
 
@@ -73,13 +73,13 @@
 }
 
 - (void)updateStatus {
-    _playButton.title = [_player isPlaying] ? @"Пауза" : @"Играть";
+    _playButton.title = [_player isPlaying] ? @"Pause" : @"Play";
     if (_player && _currentIndex >= 0 && (NSUInteger)_currentIndex < [_tracks count]) {
-        _statusLabel.text = [NSString stringWithFormat:@"%@\n%@", [[_tracks objectAtIndex:_currentIndex] lastPathComponent], [_player isPlaying] ? @"Воспроизведение" : @"Пауза / остановлено"];
+        _statusLabel.text = [NSString stringWithFormat:@"%@\n%@", [[_tracks objectAtIndex:_currentIndex] lastPathComponent], [_player isPlaying] ? @"Playing" : @"Paused / stopped"];
     } else if ([_tracks count] == 0) {
-        _statusLabel.text = @"Добавьте MP3, M4A, AAC, WAV, AIFF или CAF\nв Documents приложения через обмен файлами.\nПосле копирования нажмите обновление.";
+        _statusLabel.text = @"Add MP3, M4A, AAC, WAV, AIFF or CAF\nto this app using File Sharing.\nThen tap Refresh.";
     } else {
-        _statusLabel.text = [NSString stringWithFormat:@"Файлов: %lu\nВыберите трек для воспроизведения.", (unsigned long)[_tracks count]];
+        _statusLabel.text = [NSString stringWithFormat:@"Files: %lu\nSelect a track to play.", (unsigned long)[_tracks count]];
     }
     [self.tableView reloadData];
 }
@@ -136,7 +136,7 @@
     AVAudioPlayer *candidate = [[AVAudioPlayer alloc] initWithContentsOfURL:[NSURL fileURLWithPath:[_tracks objectAtIndex:index]] error:&error];
     if (!candidate || ![candidate prepareToPlay]) {
         [candidate release];
-        [self showError:error ? [error localizedDescription] : @"Формат файла не поддерживается или файл повреждён."];
+        [self showError:error ? [error localizedDescription] : @"The file format is unsupported or the file is damaged."];
         return;
     }
     [_player stop];
@@ -147,7 +147,7 @@
     _currentIndex = index;
     [_queueModel selectIndex:index];
     [[NSNotificationCenter defaultCenter] postNotificationName:@"LMLocalWillPlay" object:self];
-    if (![_player play]) [self showError:@"Аудиосистема отказала в запуске воспроизведения."];
+    if (![_player play]) [self showError:@"The audio system could not start playback."];
     [self updateStatus];
 }
 
@@ -158,7 +158,7 @@
         NSError *error = nil;
         [[NSNotificationCenter defaultCenter] postNotificationName:@"LMLocalWillPlay" object:self];
         if (![[AVAudioSession sharedInstance] setActive:YES error:&error] || ![_player play]) {
-            [self showError:error ? [error localizedDescription] : @"Не удалось продолжить воспроизведение."];
+            [self showError:error ? [error localizedDescription] : @"Unable to resume playback."];
         }
     } else if ([_visibleTracks count]) {
         [self playIndex:(NSInteger)[_tracks indexOfObject:[_visibleTracks objectAtIndex:0]]];
@@ -182,7 +182,7 @@
 }
 
 - (void)audioPlayerDidFinishPlaying:(AVAudioPlayer *)player successfully:(BOOL)flag {
-    if (!flag) { [self showError:@"Не удалось декодировать аудиофайл."]; [self updateStatus]; return; }
+    if (!flag) { [self showError:@"Unable to decode the audio file."]; [self updateStatus]; return; }
     NSInteger index = [_queueModel nextIndexAutomatically:YES];
     if (_queueModel && index >= 0) [self playIndex:index];
     else { _player.currentTime = 0; [self updateStatus]; }
@@ -191,7 +191,7 @@
 - (void)audioPlayerDecodeErrorDidOccur:(AVAudioPlayer *)player error:(NSError *)error {
     [_player stop];
     [self updateStatus];
-    [self showError:error ? [error localizedDescription] : @"Ошибка декодирования аудио."];
+    [self showError:error ? [error localizedDescription] : @"Audio decoding error."];
 }
 
 - (void)audioInterrupted:(NSNotification *)notification {

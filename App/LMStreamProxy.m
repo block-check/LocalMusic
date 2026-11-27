@@ -17,7 +17,7 @@
 
 static NSError *LMProxyError(void) {
     return [NSError errorWithDomain:@"LocalMusic.Stream" code:1 userInfo:
-        [NSDictionary dictionaryWithObject:@"Не удалось подготовить локальное воспроизведение." forKey:NSLocalizedDescriptionKey]];
+        [NSDictionary dictionaryWithObject:@"Could not prepare local playback." forKey:NSLocalizedDescriptionKey]];
 }
 
 static BOOL LMProxySend(int fd, NSData *data) {

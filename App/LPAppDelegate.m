@@ -1,5 +1,7 @@
 #import "LPAppDelegate.h"
+#if LM_ENABLE_LOCAL_LIBRARY
 #import "LPLibraryController.h"
+#endif
 #import "LMOnlineController.h"
 #import "LMAudioCoordinator.h"
 #import "LMVisualAssets.h"
@@ -11,17 +13,21 @@
     [LMAudioCoordinator sharedCoordinator];
     [application beginReceivingRemoteControlEvents];
     self.window = [[[UIWindow alloc] initWithFrame:[[UIScreen mainScreen] bounds]] autorelease];
-    LPLibraryController *library = [[[LPLibraryController alloc] initWithStyle:UITableViewStylePlain] autorelease];
-    UINavigationController *navigation = [[[UINavigationController alloc] initWithRootViewController:library] autorelease];
-    navigation.tabBarItem = [[[UITabBarItem alloc] initWithTitle:@"На устройстве" image:[LMVisualAssets image:@"main_page_icon"] tag:0] autorelease];
-    [navigation.tabBarItem setFinishedSelectedImage:[LMVisualAssets image:@"main_page_icon_active"] withFinishedUnselectedImage:[LMVisualAssets image:@"main_page_icon"]];
     LMOnlineController *online = [[[LMOnlineController alloc] initWithStyle:UITableViewStylePlain] autorelease];
     UINavigationController *onlineNavigation = [[[UINavigationController alloc] initWithRootViewController:online] autorelease];
-    onlineNavigation.tabBarItem = [[[UITabBarItem alloc] initWithTitle:@"Яндекс" image:[LMVisualAssets image:@"find_icon"] tag:1] autorelease];
+#if LM_ENABLE_LOCAL_LIBRARY
+    LPLibraryController *library = [[[LPLibraryController alloc] initWithStyle:UITableViewStylePlain] autorelease];
+    UINavigationController *navigation = [[[UINavigationController alloc] initWithRootViewController:library] autorelease];
+    navigation.tabBarItem = [[[UITabBarItem alloc] initWithTitle:@"On Device" image:[LMVisualAssets image:@"main_page_icon"] tag:0] autorelease];
+    [navigation.tabBarItem setFinishedSelectedImage:[LMVisualAssets image:@"main_page_icon_active"] withFinishedUnselectedImage:[LMVisualAssets image:@"main_page_icon"]];
+    onlineNavigation.tabBarItem = [[[UITabBarItem alloc] initWithTitle:@"Yandex" image:[LMVisualAssets image:@"find_icon"] tag:1] autorelease];
     [onlineNavigation.tabBarItem setFinishedSelectedImage:[LMVisualAssets image:@"find_icon_activ"] withFinishedUnselectedImage:[LMVisualAssets image:@"find_icon"]];
     UITabBarController *tabs = [[[UITabBarController alloc] init] autorelease];
     tabs.viewControllers = [NSArray arrayWithObjects:navigation, onlineNavigation, nil];
     self.window.rootViewController = tabs;
+#else
+    self.window.rootViewController = onlineNavigation;
+#endif
     [self.window makeKeyAndVisible];
     return YES;
 }

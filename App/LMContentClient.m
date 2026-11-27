@@ -81,30 +81,30 @@ static BOOL LMTimestamp(NSString *tag, double *result) {
 + (NSURL *)coverURLForURI:(NSString *)uri error:(NSError **)error {
     if (![uri isKindOfClass:[NSString class]] || ![uri length] || [uri length] > 4096 ||
         [uri rangeOfCharacterFromSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].location != NSNotFound) {
-        if (error) *error = LMContentError(1, @"Обложка отсутствует или её адрес повреждён."); return nil;
+        if (error) *error = LMContentError(1, @"The cover is missing or its address is invalid."); return nil;
     }
     NSString *address = [uri stringByReplacingOccurrencesOfString:@"%%" withString:@"200x200"];
     if ([address hasPrefix:@"//"]) address = [@"https:" stringByAppendingString:address];
     else if ([address rangeOfString:@"://"].location == NSNotFound) address = [@"https://" stringByAppendingString:address];
     NSURL *url = [NSURL URLWithString:address];
     if (!LMExactHTTPS(url, @"avatars.yandex.net")) {
-        if (error) *error = LMContentError(1, @"Неизвестный или незащищённый сервер обложек отклонён."); return nil;
+        if (error) *error = LMContentError(1, @"An unknown or insecure cover server was rejected."); return nil;
     }
     return url;
 }
 + (NSDictionary *)parseLyrics:(NSString *)text format:(NSString *)format error:(NSError **)error {
     if (![text isKindOfClass:[NSString class]] || ![text length] || [text length] > 1024 * 1024 ||
         !([format isEqual:@"LRC"] || [format isEqual:@"TEXT"])) {
-        if (error) *error = LMContentError(2, @"Текст отсутствует или его формат не поддерживается."); return nil;
+        if (error) *error = LMContentError(2, @"Lyrics are missing or their format is unsupported."); return nil;
     }
     if ([text characterAtIndex:0] == 0xfeff) text = [text substringFromIndex:1];
     NSString *normalized = [[text stringByReplacingOccurrencesOfString:@"\r\n" withString:@"\n"] stringByReplacingOccurrencesOfString:@"\r" withString:@"\n"];
     if (![[normalized stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] length]) {
-        if (error) *error = LMContentError(404, @"Текст этого трека недоступен."); return nil;
+        if (error) *error = LMContentError(404, @"Lyrics are unavailable for this track."); return nil;
     }
     if ([format isEqual:@"TEXT"]) return [NSDictionary dictionaryWithObjectsAndKeys:normalized, @"text", [NSArray array], @"lines", @"TEXT", @"format", nil];
     NSArray *rawLines = [normalized componentsSeparatedByString:@"\n"];
-    if ([rawLines count] > 20000) { if (error) *error = LMContentError(2, @"Слишком большой текст."); return nil; }
+    if ([rawLines count] > 20000) { if (error) *error = LMContentError(2, @"The lyrics are too large."); return nil; }
     NSMutableArray *events = [NSMutableArray array], *plain = [NSMutableArray array];
     NSSet *metadata = [NSSet setWithObjects:@"ar", @"ti", @"al", @"by", @"re", @"ve", @"length", @"offset", nil];
     long long offset = 0; NSUInteger order = 0;
@@ -134,7 +134,7 @@ static BOOL LMTimestamp(NSString *tag, double *result) {
         NSString *body = [line substringFromIndex:cursor];
         if ([body length] || !metadataOnly) [plain addObject:body];
         for (NSNumber *seconds in times) {
-            if ([events count] >= 20000) { if (error) *error = LMContentError(2, @"Слишком много временных меток."); return nil; }
+            if ([events count] >= 20000) { if (error) *error = LMContentError(2, @"Too many timestamps."); return nil; }
             [events addObject:[NSMutableDictionary dictionaryWithObjectsAndKeys:seconds, @"time", body, @"text", [NSNumber numberWithUnsignedInteger:order++], @"order", nil]];
         }
     }
@@ -145,7 +145,7 @@ static BOOL LMTimestamp(NSString *tag, double *result) {
     [events sortUsingDescriptors:[NSArray arrayWithObjects:[NSSortDescriptor sortDescriptorWithKey:@"time" ascending:YES], [NSSortDescriptor sortDescriptorWithKey:@"order" ascending:YES], nil]];
     for (NSMutableDictionary *event in events) [event removeObjectForKey:@"order"];
     NSString *plainText = [plain componentsJoinedByString:@"\n"];
-    if (![[plainText stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] length]) { if (error) *error = LMContentError(404, @"Текст этого трека недоступен."); return nil; }
+    if (![[plainText stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] length]) { if (error) *error = LMContentError(404, @"Lyrics are unavailable for this track."); return nil; }
     return [NSDictionary dictionaryWithObjectsAndKeys:plainText, @"text", events, @"lines", [events count] ? @"LRC" : @"TEXT", @"format", nil];
 }
 @end
@@ -160,18 +160,18 @@ static BOOL LMTimestamp(NSString *tag, double *result) {
     if (!url) { if (completion) completion(nil, error); return; }
     [LMHTTPTransport sendRequest:[NSURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:30] completion:^(NSData *data, NSHTTPURLResponse *response, NSError *requestError) {
         (void)response;
-        if (!requestError && (![data length] || [data length] > 2 * 1024 * 1024)) requestError = LMContentError(3, @"Обложка отсутствует или слишком велика.");
+        if (!requestError && (![data length] || [data length] > 2 * 1024 * 1024)) requestError = LMContentError(3, @"The cover is missing or too large.");
         if (completion) completion(requestError ? nil : data, requestError);
     }];
 }
 - (void)lyricsForTrackID:(NSString *)trackID completion:(LMAPICompletion)completion {
     NSString *number = LMTrackNumber(trackID);
-    if (!number) { if (completion) completion(nil, LMContentError(1, @"Некорректный идентификатор трека.")); return; }
+    if (!number) { if (completion) completion(nil, LMContentError(1, @"Invalid track identifier.")); return; }
     [self fetchLyricsForTrackID:number format:@"LRC" completion:completion];
 }
 - (void)fetchLyricsForTrackID:(NSString *)trackID format:(NSString *)format completion:(LMAPICompletion)completion {
     NSString *token = [LMCredentials token];
-    if (![token isKindOfClass:[NSString class]] || ![token length]) { if (completion) completion(nil, LMContentError(401, @"Для получения текста нужен OAuth-токен.")); return; }
+    if (![token isKindOfClass:[NSString class]] || ![token length]) { if (completion) completion(nil, LMContentError(401, @"An OAuth token is required to retrieve lyrics.")); return; }
     unsigned long long stamp = (unsigned long long)time(NULL);
     NSString *sign = [LMContentParser lyricsSignatureForTrackID:trackID timestamp:stamp];
     NSString *address = [NSString stringWithFormat:@"https://api.music.yandex.net/tracks/%@/lyrics?format=%@&timeStamp=%llu&sign=%@", trackID, format, stamp, LMContentEscape(sign)];
@@ -181,14 +181,14 @@ static BOOL LMTimestamp(NSString *tag, double *result) {
         (void)response;
         NSError *error = requestError; id json = nil;
         if (!error && [data isKindOfClass:[NSData class]] && [data length] > 0 && [data length] <= 1024 * 1024) json = [NSJSONSerialization JSONObjectWithData:data options:0 error:&error];
-        if (!error && ![json isKindOfClass:[NSDictionary class]]) error = LMContentError(4, @"Некорректный ответ сервера текстов.");
+        if (!error && ![json isKindOfClass:[NSDictionary class]]) error = LMContentError(4, @"Invalid lyrics server response.");
         id result = [json isKindOfClass:[NSDictionary class]] ? [json objectForKey:@"result"] : nil;
         id apiError = [json isKindOfClass:[NSDictionary class]] ? [json objectForKey:@"error"] : nil;
         if (!error && apiError) {
             NSString *name = [apiError isKindOfClass:[NSDictionary class]] ? [apiError objectForKey:@"name"] : nil;
-            error = LMContentError([name isEqual:@"not-found"] || [name isEqual:@"lyrics-not-found"] ? 404 : 401, @"Текст недоступен для этого трека или аккаунта.");
+            error = LMContentError([name isEqual:@"not-found"] || [name isEqual:@"lyrics-not-found"] ? 404 : 401, @"Lyrics are unavailable for this track or account.");
         }
-        if (!error && (!result || result == [NSNull null])) error = LMContentError(404, @"Текст этого трека отсутствует.");
+        if (!error && (!result || result == [NSNull null])) error = LMContentError(404, @"No lyrics are available for this track.");
         if (error) {
             if ([format isEqual:@"LRC"] && [error code] == 404) [self fetchLyricsForTrackID:trackID format:@"TEXT" completion:completion];
             else if (completion) completion(nil, error);
@@ -197,10 +197,10 @@ static BOOL LMTimestamp(NSString *tag, double *result) {
         id download = [result isKindOfClass:[NSDictionary class]] ? [result objectForKey:@"downloadUrl"] : nil;
         if (![download isKindOfClass:[NSString class]] || ![download length]) {
             if ([format isEqual:@"LRC"]) [self fetchLyricsForTrackID:trackID format:@"TEXT" completion:completion];
-            else if (completion) completion(nil, LMContentError(404, @"Текст этого трека отсутствует.")); return;
+            else if (completion) completion(nil, LMContentError(404, @"No lyrics are available for this track.")); return;
         }
         NSURL *url = [NSURL URLWithString:download];
-        if ([download length] > 16384 || !LMExactHTTPS(url, @"music-lyrics.s3-private.mds.yandex.net")) { if (completion) completion(nil, LMContentError(1, @"Неизвестный сервер текстов отклонён.")); return; }
+        if ([download length] > 16384 || !LMExactHTTPS(url, @"music-lyrics.s3-private.mds.yandex.net")) { if (completion) completion(nil, LMContentError(1, @"An unknown lyrics server was rejected.")); return; }
         [LMHTTPTransport sendRequest:[NSURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:30] completion:^(NSData *body, NSHTTPURLResponse *downloadResponse, NSError *downloadError) {
             (void)downloadResponse;
             if (downloadError) {

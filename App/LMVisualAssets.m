@@ -21,7 +21,7 @@
     [super setTitle:title];
     if (_playPause && [self.customView isKindOfClass:[UIButton class]]) {
         UIButton *button = (UIButton *)self.customView;
-        NSString *name = [title isEqualToString:@"Пауза"] ? @"player_pause" : @"player_play";
+        NSString *name = [title isEqualToString:@"Pause"] ? @"player_pause" : @"player_play";
         UIImage *image = [LMVisualAssets image:name];
         [button setImage:image forState:UIControlStateNormal];
         [button setImage:[LMVisualAssets image:[name stringByAppendingString:@"_pressed"]] forState:UIControlStateHighlighted];
@@ -44,8 +44,8 @@
     return [[[LMAssetBarItem alloc] initWithCustomView:button] autorelease];
 }
 + (UIBarButtonItem *)playPauseButtonWithTarget:(id)target action:(SEL)action {
-    LMAssetBarItem *item = (LMAssetBarItem *)[self buttonWithAsset:@"player_play" label:@"Играть" target:target action:action];
-    item.playPause = YES; item.title = @"Играть";
+    LMAssetBarItem *item = (LMAssetBarItem *)[self buttonWithAsset:@"player_play" label:@"Play" target:target action:action];
+    item.playPause = YES; item.title = @"Play";
     return item;
 }
 @end

@@ -38,23 +38,23 @@ static NSError *LMDownloadError(NSString *description) {
     if (_started || _finished) return;
     _started = YES;
     [self retain];
-    if (![LMAPIClient isAllowedMediaURL:_url]) { [self finish:LMDownloadError(@"Недопустимый адрес аудиофайла.")]; return; }
+    if (![LMAPIClient isAllowedMediaURL:_url]) { [self finish:LMDownloadError(@"Invalid audio file address.")]; return; }
     NSDictionary *attributes = [[NSFileManager defaultManager] attributesOfFileSystemForPath:NSTemporaryDirectory() error:NULL];
     if ([[attributes objectForKey:NSFileSystemFreeSize] unsignedLongLongValue] < 120ULL * 1024ULL * 1024ULL) {
-        [self finish:LMDownloadError(@"Для загрузки нужно не менее 120 МБ свободного места.")]; return;
+        [self finish:LMDownloadError(@"At least 120 MB of free storage is required to download.")]; return;
     }
     _operation = [[LMHTTPTransport downloadURL:_url toPath:_temporaryPath completion:^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
         (void)data;
         if (_finished) return;
         NSString *mime = [[response MIMEType] lowercaseString];
         unsigned long long size = [[[[NSFileManager defaultManager] attributesOfItemAtPath:_temporaryPath error:NULL] objectForKey:NSFileSize] unsignedLongLongValue];
-        if (!error && (response.statusCode != 200 || size == 0 || !([mime hasPrefix:@"audio/"] || [mime isEqualToString:@"application/octet-stream"]))) error = LMDownloadError(@"Сервер не вернул аудиофайл.");
+        if (!error && (response.statusCode != 200 || size == 0 || !([mime hasPrefix:@"audio/"] || [mime isEqualToString:@"application/octet-stream"]))) error = LMDownloadError(@"The server did not return an audio file.");
         [self finish:error];
     }] retain];
 }
 - (void)cancel {
     [_operation cancel];
-    if (!_started) [self finish:LMDownloadError(@"Загрузка отменена.")];
+    if (!_started) [self finish:LMDownloadError(@"Download cancelled.")];
 }
 - (void)dealloc {
     [_operation cancel]; [_operation release]; [_url release];

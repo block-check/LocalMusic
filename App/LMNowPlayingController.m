@@ -21,7 +21,7 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"Сейчас играет";
+    self.title = @"Now Playing";
     self.view.backgroundColor = [UIColor whiteColor];
     _artwork = [[UIImageView alloc] initWithFrame:CGRectMake(8, 8, 112, 112)];
     _artwork.contentMode = UIViewContentModeScaleAspectFit;
@@ -51,7 +51,7 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
     _lyricsTable.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     _lyricsTable.delegate = self; _lyricsTable.dataSource = self;
     [self.view addSubview:_lyricsTable];
-    self.navigationItem.rightBarButtonItem = [[[UIBarButtonItem alloc] initWithTitle:@"Следить" style:UIBarButtonItemStyleBordered target:self action:@selector(follow)] autorelease];
+    self.navigationItem.rightBarButtonItem = [[[UIBarButtonItem alloc] initWithTitle:@"Follow" style:UIBarButtonItemStyleBordered target:self action:@selector(follow)] autorelease];
 }
 - (void)trackChanged:(NSNotification *)notification {
     id track = notification.object;
@@ -65,7 +65,7 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
     [_lines release]; _lines = nil;
     [_lyricsTable reloadData]; _artwork.image = [UIImage imageNamed:@"Assets/cover_placeholder"];
     _caption.text = LMNowText([_track objectForKey:@"title"]);
-    _status.text = @"Загрузка текста…";
+    _status.text = @"Loading lyrics…";
     id rawID = [_track objectForKey:@"id"];
     NSString *trackID = [rawID isKindOfClass:[NSString class]] ? rawID : ([rawID isKindOfClass:[NSNumber class]] ? [rawID stringValue] : nil);
     if ([trackID length]) [[LMContentClient sharedClient] lyricsForTrackID:trackID completion:^(id result, NSError *error) {
@@ -78,8 +78,8 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
             NSMutableArray *rows = [NSMutableArray array];
             for (NSString *line in [plain componentsSeparatedByString:@"\n"]) [rows addObject:[NSDictionary dictionaryWithObjectsAndKeys:line, @"text", [NSNumber numberWithInt:-1], @"time", nil]];
             [_lines release]; _lines = [rows copy];
-            _status.text = @"Обычный текст без таймкодов.";
-        } else _status.text = [_lines count] ? @"Нажмите строку с таймкодом для перемотки." : @"Текст не найден.";
+            _status.text = @"Plain lyrics without timestamps.";
+        } else _status.text = [_lines count] ? @"Tap a timed line to seek." : @"Lyrics not found.";
         [_lyricsTable reloadData];
     }];
     NSString *uri = LMNowText([_track objectForKey:@"coverUri"]);

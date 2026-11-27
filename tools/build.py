@@ -11,6 +11,8 @@ import subprocess
 import sys
 import zipfile
 
+from signing import sign_app
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -40,6 +42,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true', help='check build prerequisites only')
     parser.add_argument('--profile', action='store_true', help='build a separate instrumented profile IPA; do not overwrite the release')
+    parser.add_argument('--local-library', action='store_true', help='include the optional Documents library and offline file saving')
     args = parser.parse_args()
     errors = []
     resolved = {}
@@ -69,19 +72,23 @@ def main():
     inputs = source_hashes(args.profile)
     name = 'LocalMusicProfile' if args.profile else 'LocalMusic'
     out = ROOT / 'build/profile' if args.profile else ROOT / 'build'
+    if args.local_library:
+        out = ROOT / 'build/profile-local-library' if args.profile else ROOT / 'build/local-library'
     app = out / 'Payload' / (name + '.app')
     if app.exists():
         shutil.rmtree(app)
     app.mkdir(parents=True)
     objects = []
     sources = sorted((ROOT / 'App').glob('*.m')) + sorted((ROOT / 'App').glob('*.c'))
+    if not args.local_library:
+        sources = [source for source in sources if source.name not in {'LPLibraryController.m', 'LMLibraryIndex.m'}]
     if args.profile:
         sources.append(ROOT / 'tests/ios/ResourceSampler.m')
     for source in sources:
         obj = out / (source.stem + '.o')
         run([resolved['CLANG'], '-target', 'armv7-apple-ios6.0', '-isysroot', sdk,
              '-mthumb', '-fno-objc-arc', '-fblocks', '-Os', '-Wall', '-Wextra',
-             '-DMBEDTLS_PLATFORM_MS_TIME_ALT', '-I', tls_include,
+             '-DMBEDTLS_PLATFORM_MS_TIME_ALT', '-DLM_ENABLE_LOCAL_LIBRARY=' + str(int(args.local_library)), '-I', tls_include,
              '-I', ROOT / 'App', '-c', source, '-o', obj])
         objects.append(obj)
     if not objects:
@@ -95,6 +102,7 @@ def main():
     executable.chmod(0o755)
     with (ROOT / 'App' / 'Info.plist').open('rb') as f:
         info = plistlib.load(f)
+    info['UIFileSharingEnabled'] = args.local_library
     if args.profile:
         info.update(CFBundleIdentifier='org.localmusic.legacy.profile', CFBundleExecutable=name,
                     CFBundleName=name, CFBundleDisplayName='LocalMusic Profile')
@@ -114,7 +122,8 @@ def main():
         if notice.is_file():
             shutil.copy2(notice, notices / notice.name)
     # Ad-hoc signing is for a suitably configured jailbroken device only.
-    run([resolved['LDID'], '-S', executable])
+    entitlements = sign_app(resolved['LDID'], executable, info['CFBundleIdentifier'],
+                            out / 'signing-entitlements.plist')
     if source_hashes(args.profile) != inputs:
         raise RuntimeError('Source or resources changed during build; rerun after edits finish')
     ipa = out / (name + '.ipa')
@@ -127,6 +136,9 @@ def main():
                 'mbedtls_sha256': hashlib.sha256(tls_library.read_bytes()).hexdigest(),
                 'target': 'armv7-apple-ios6.0',
                 'profile_instrumentation': args.profile,
+                'local_library': args.local_library,
+                'compiled_sources': [str(source.relative_to(ROOT)) for source in sources],
+                'signing_entitlements': entitlements,
                 'device_status': 'NOT_TESTED_ON_IOS'}
     (out / 'build-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
     print('Created', ipa)

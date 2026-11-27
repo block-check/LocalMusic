@@ -22,12 +22,12 @@ static NSString *LMIndexFold(NSString *text) {
 @implementation LMLibraryIndex
 + (NSArray *)audioFilesInDirectory:(NSString *)directory error:(NSError **)error {
     NSString *root = LMIndexPath(directory);
-    if (!root) { if (error) *error = LMIndexError(@"Некорректная директория библиотеки."); return nil; }
+    if (!root) { if (error) *error = LMIndexError(@"Invalid library directory."); return nil; }
     NSFileManager *manager = [NSFileManager defaultManager];
     NSError *failure = nil;
     NSDictionary *attributes = [manager attributesOfItemAtPath:root error:&failure];
     if (!attributes || ![[attributes objectForKey:NSFileType] isEqualToString:NSFileTypeDirectory]) {
-        if (error) *error = failure ?: LMIndexError(@"Библиотека должна быть директорией."); return nil;
+        if (error) *error = failure ?: LMIndexError(@"The library must be a directory."); return nil;
     }
     NSString *prefix = LMIndexPrefix(root);
     NSSet *extensions = [NSSet setWithObjects:@"mp3", @"m4a", @"aac", @"wav", @"aif", @"aiff", @"caf", nil];
@@ -37,11 +37,11 @@ static NSString *LMIndexFold(NSString *text) {
         NSString *parent = [[[pending lastObject] retain] autorelease];
         [pending removeLastObject];
         NSArray *names = [manager contentsOfDirectoryAtPath:parent error:&failure];
-        if (!names) { if (error) *error = failure ?: LMIndexError(@"Не удалось прочитать библиотеку."); return nil; }
+        if (!names) { if (error) *error = failure ?: LMIndexError(@"Could not read the library."); return nil; }
         for (NSString *name in names) {
             NSString *path = [parent stringByAppendingPathComponent:name];
             NSDictionary *entry = [manager attributesOfItemAtPath:path error:&failure];
-            if (!entry) { if (error) *error = failure ?: LMIndexError(@"Не удалось прочитать файл библиотеки."); return nil; }
+            if (!entry) { if (error) *error = failure ?: LMIndexError(@"Could not read a library file."); return nil; }
             NSString *type = [entry objectForKey:NSFileType];
             if ([type isEqualToString:NSFileTypeSymbolicLink]) continue;
             NSString *resolved = LMIndexPath(path);

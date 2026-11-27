@@ -4,7 +4,7 @@
 @class LMStreamProxy;
 @class LMPlaybackQueue;
 
-@interface LMOnlineController : UITableViewController <UISearchBarDelegate, UIAlertViewDelegate, UIActionSheetDelegate> {
+@interface LMOnlineController : UITableViewController <UISearchBarDelegate, UIAlertViewDelegate, UIActionSheetDelegate, UIGestureRecognizerDelegate> {
     NSArray *_results;
     NSArray *_queue;
     NSInteger _queueIndex;
@@ -26,5 +26,7 @@
     BOOL _loadingLikedPage;
     UIButton *_moreLikedButton;
     LMPlaybackQueue *_playbackQueue;
+    UIActionSheet *_activeMenu;
+    UITapGestureRecognizer *_menuDismissTap;
 }
 @end

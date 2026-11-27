@@ -24,7 +24,7 @@
         [token rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:
             @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._~+/=-"] invertedSet]].location != NSNotFound) {
         if (error) *error = [NSError errorWithDomain:@"LocalMusic.Credentials" code:1 userInfo:
-            [NSDictionary dictionaryWithObject:@"Введите только OAuth-токен, без префикса OAuth и пробелов." forKey:NSLocalizedDescriptionKey]];
+            [NSDictionary dictionaryWithObject:@"Enter the token only, without the OAuth prefix or spaces." forKey:NSLocalizedDescriptionKey]];
         return NO;
     }
     NSMutableDictionary *query = [self query];
@@ -37,7 +37,7 @@
         status = SecItemAdd((CFDictionaryRef)query, NULL);
     }
     if (status != errSecSuccess && error) *error = [NSError errorWithDomain:@"LocalMusic.Credentials" code:status userInfo:
-        [NSDictionary dictionaryWithObject:@"Не удалось сохранить токен в связке ключей." forKey:NSLocalizedDescriptionKey]];
+        [NSDictionary dictionaryWithObject:[NSString stringWithFormat:@"Could not save the token in Keychain (error %ld).", (long)status] forKey:NSLocalizedDescriptionKey]];
     return status == errSecSuccess;
 }
 + (void)deleteToken { SecItemDelete((CFDictionaryRef)[self query]); }

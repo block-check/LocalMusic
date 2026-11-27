@@ -19,17 +19,17 @@ static NSString *LMText(id value) {
 @implementation LMOnlineController
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"Яндекс Музыка";
+    self.title = @"Yandex Music";
     _queueIndex = -1;
     _results = [[NSArray alloc] init];
     _search = [[UISearchBar alloc] initWithFrame:CGRectMake(0, 0, 320, 44)];
     _search.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    _search.placeholder = @"Поиск треков";
+    _search.placeholder = @"Search tracks";
     _search.delegate = self;
     UIView *header = [[[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 80)] autorelease];
     header.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     [header addSubview:_search];
-    _scope = [[UISegmentedControl alloc] initWithItems:[NSArray arrayWithObjects:@"Треки", @"Артисты", @"Альбомы", @"Плейлисты", nil]];
+    _scope = [[UISegmentedControl alloc] initWithItems:[NSArray arrayWithObjects:@"Tracks", @"Artists", @"Albums", @"Playlists", nil]];
     _scope.frame = CGRectMake(4, 46, 312, 30);
     _scope.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     _scope.selectedSegmentIndex = 0;
@@ -42,28 +42,38 @@ static NSString *LMText(id value) {
     _message.numberOfLines = 5;
     _message.font = [UIFont systemFontOfSize:14];
     _message.textAlignment = NSTextAlignmentCenter;
-    _message.text = @"Вход: вставьте свой OAuth-токен кнопкой «Аккаунт».\nЗапросы идут прямо в Яндекс.\nДля воспроизведения нужна доступная подписка.";
+    _message.text = @"Tap Account, then Sign In with Yandex.\nConfirm the code on a Mac or another device.";
     UIView *footer = [[[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 150)] autorelease];
     footer.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     [footer addSubview:_message];
     _moreLikedButton = [[UIButton buttonWithType:UIButtonTypeRoundedRect] retain];
     _moreLikedButton.frame = CGRectMake(8, 114, 304, 32);
     _moreLikedButton.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    [_moreLikedButton setTitle:@"Ещё 100 любимых треков" forState:UIControlStateNormal];
+    [_moreLikedButton setTitle:@"Load More Liked Tracks" forState:UIControlStateNormal];
     [_moreLikedButton addTarget:self action:@selector(moreLiked) forControlEvents:UIControlEventTouchUpInside];
     _moreLikedButton.hidden = YES;
     [footer addSubview:_moreLikedButton];
     self.tableView.tableFooterView = footer;
-    self.navigationItem.rightBarButtonItem = [[[UIBarButtonItem alloc] initWithTitle:@"Аккаунт" style:UIBarButtonItemStyleBordered target:self action:@selector(account)] autorelease];
-    self.navigationItem.leftBarButtonItem = [[[UIBarButtonItem alloc] initWithTitle:@"Коллекция" style:UIBarButtonItemStyleBordered target:self action:@selector(libraryActions)] autorelease];
+    UITapGestureRecognizer *dismissKeyboard = [[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(dismissKeyboard)] autorelease];
+    dismissKeyboard.cancelsTouchesInView = NO;
+    dismissKeyboard.delaysTouchesBegan = NO;
+    dismissKeyboard.delaysTouchesEnded = NO;
+    dismissKeyboard.delegate = self;
+    [self.view addGestureRecognizer:dismissKeyboard];
+    self.navigationItem.rightBarButtonItem = [[[UIBarButtonItem alloc] initWithTitle:@"Account" style:UIBarButtonItemStyleBordered target:self action:@selector(account)] autorelease];
+    self.navigationItem.leftBarButtonItem = [[[UIBarButtonItem alloc] initWithTitle:@"Collection" style:UIBarButtonItemStyleBordered target:self action:@selector(libraryActions)] autorelease];
     _playButton = [[LMVisualAssets playPauseButtonWithTarget:self action:@selector(togglePlay)] retain];
-    UIBarButtonItem *previous = [LMVisualAssets buttonWithAsset:@"player_prev" label:@"Предыдущий трек" target:self action:@selector(previous)];
-    UIBarButtonItem *next = [LMVisualAssets buttonWithAsset:@"player_next" label:@"Следующий трек" target:self action:@selector(next)];
+    UIBarButtonItem *previous = [LMVisualAssets buttonWithAsset:@"player_prev" label:@"Previous Track" target:self action:@selector(previous)];
+    UIBarButtonItem *next = [LMVisualAssets buttonWithAsset:@"player_next" label:@"Next Track" target:self action:@selector(next)];
     UIBarButtonItem *space = [[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:NULL] autorelease];
     UIBarButtonItem *space2 = [[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:NULL] autorelease];
-    UIBarButtonItem *save = [LMVisualAssets buttonWithAsset:@"download_icon" label:@"Сохранить для офлайна" target:self action:@selector(downloadCurrent)];
-    UIBarButtonItem *lyrics = [[[UIBarButtonItem alloc] initWithTitle:@"Плеер" style:UIBarButtonItemStyleBordered target:self action:@selector(showNowPlaying)] autorelease];
+    UIBarButtonItem *lyrics = [[[UIBarButtonItem alloc] initWithTitle:@"Player" style:UIBarButtonItemStyleBordered target:self action:@selector(showNowPlaying)] autorelease];
+#if LM_ENABLE_LOCAL_LIBRARY
+    UIBarButtonItem *save = [LMVisualAssets buttonWithAsset:@"download_icon" label:@"Save for Offline" target:self action:@selector(downloadCurrent)];
     self.toolbarItems = [NSArray arrayWithObjects:previous, space, _playButton, space2, next, save, lyrics, nil];
+#else
+    self.toolbarItems = [NSArray arrayWithObjects:previous, space, _playButton, space2, next, lyrics, nil];
+#endif
     [self.navigationController setToolbarHidden:NO];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(ended:) name:AVPlayerItemDidPlayToEndTimeNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(otherPlayback:) name:@"LMLocalWillPlay" object:nil];
@@ -78,6 +88,10 @@ static NSString *LMText(id value) {
     [super viewDidAppear:animated];
     [self becomeFirstResponder];
 }
+- (void)viewWillDisappear:(BOOL)animated {
+    [_search resignFirstResponder];
+    [super viewWillDisappear:animated];
+}
 - (void)remoteControlReceivedWithEvent:(UIEvent *)event {
     [[LMAudioCoordinator sharedCoordinator] handleRemoteSubtype:(NSInteger)event.subtype];
 }
@@ -89,7 +103,7 @@ static NSString *LMText(id value) {
     else if (subtype == UIEventSubtypeRemoteControlTogglePlayPause) [self togglePlay];
 }
 - (void)error:(NSError *)error {
-    _message.text = error ? [error localizedDescription] : @"Не удалось выполнить запрос.";
+    _message.text = error ? [error localizedDescription] : @"The request could not be completed.";
 }
 - (void)showTracks:(id)tracks {
     [self showItems:tracks kind:@"tracks"];
@@ -103,18 +117,29 @@ static NSString *LMText(id value) {
     }
     [_results release]; _results = [valid copy];
     [_resultKind release]; _resultKind = [kind copy];
-    _message.text = [_results count] ? [NSString stringWithFormat:@"Найдено: %lu", (unsigned long)[_results count]] : @"Ничего не найдено.";
+    _message.text = [_results count] ? [NSString stringWithFormat:@"Found: %lu", (unsigned long)[_results count]] : @"No results.";
     [self.tableView reloadData];
 }
-- (void)scopeChanged { if ([_search.text length]) [self searchBarSearchButtonClicked:_search]; }
+- (void)scopeChanged { [self dismissKeyboard]; if ([_search.text length]) [self searchBarSearchButtonClicked:_search]; }
 - (void)clearLikedPages { [_likedIDs release]; _likedIDs = nil; _likedCursor = 0; _loadingLikedPage = NO; _moreLikedButton.hidden = YES; }
+- (void)dismissKeyboard { [self.view endEditing:YES]; }
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
+    if (gestureRecognizer == _menuDismissTap) return ![touch.view isDescendantOfView:_activeMenu];
+    return ![touch.view isDescendantOfView:_search];
+}
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    return YES;
+}
+- (void)scrollViewWillBeginDragging:(UIScrollView *)scrollView {
+    [_search resignFirstResponder];
+}
 - (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar {
     [searchBar resignFirstResponder];
     NSString *text = [searchBar.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (![text length]) return;
     [self clearLikedPages];
     NSUInteger generation = ++_generation;
-    _message.text = @"Поиск…";
+    _message.text = @"Searching…";
     NSString *kind = [[NSArray arrayWithObjects:@"tracks", @"artists", @"albums", @"playlists", nil] objectAtIndex:_scope.selectedSegmentIndex];
     [[LMAPIClient sharedClient] searchText:text type:kind completion:^(id result, NSError *error) {
         if (generation != _generation) return;
@@ -124,23 +149,41 @@ static NSString *LMText(id value) {
     }];
 }
 - (void)account {
-    UIActionSheet *menu = [[[UIActionSheet alloc] initWithTitle:@"Аккаунт" delegate:self cancelButtonTitle:@"Отмена" destructiveButtonTitle:nil otherButtonTitles:@"Войти через Яндекс", @"Вставить OAuth-токен", @"Выйти", nil] autorelease];
-    menu.tag = 100; [menu showInView:self.view];
+    UIActionSheet *menu = [[[UIActionSheet alloc] initWithTitle:@"Account" delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:@"Sign In with Yandex", @"Enter OAuth Token", @"Sign Out", nil] autorelease];
+    menu.tag = 100; [self presentMenu:menu];
 }
+- (void)presentMenu:(UIActionSheet *)menu {
+    if (_activeMenu) return;
+    [self.view endEditing:YES];
+    _activeMenu = [menu retain];
+    UITabBar *tabBar = self.tabBarController.tabBar;
+    if (tabBar.window && !tabBar.hidden) [menu showFromTabBar:tabBar];
+    else [menu showInView:self.view.window ?: self.view];
+}
+- (void)didPresentActionSheet:(UIActionSheet *)actionSheet {
+    if (actionSheet != _activeMenu) return;
+    _menuDismissTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(dismissMenu)];
+    _menuDismissTap.cancelsTouchesInView = NO;
+    _menuDismissTap.delaysTouchesBegan = NO;
+    _menuDismissTap.delaysTouchesEnded = NO;
+    _menuDismissTap.delegate = self;
+    [actionSheet.window addGestureRecognizer:_menuDismissTap];
+}
+- (void)dismissMenu { [_activeMenu dismissWithClickedButtonIndex:-1 animated:YES]; }
 - (void)manualToken {
-    UIAlertView *alert = [[[UIAlertView alloc] initWithTitle:@"OAuth-токен Яндекса" message:@"Токен хранится в Keychain. Пустое поле при сохранении удаляет токен и останавливает плеер." delegate:self cancelButtonTitle:@"Отмена" otherButtonTitles:@"Сохранить", nil] autorelease];
+    UIAlertView *alert = [[[UIAlertView alloc] initWithTitle:@"Yandex OAuth Token" message:@"Your token is stored in Keychain. Save an empty field to sign out and stop playback." delegate:self cancelButtonTitle:@"Cancel" otherButtonTitles:@"Save", nil] autorelease];
     alert.alertViewStyle = UIAlertViewStyleSecureTextInput;
     UITextField *field = [alert textFieldAtIndex:0];
     field.autocapitalizationType = UITextAutocapitalizationTypeNone;
     field.autocorrectionType = UITextAutocorrectionTypeNo;
-    field.placeholder = @"Вставьте свой токен";
+    field.placeholder = @"Paste your token";
     [alert show];
 }
 - (void)alertView:(UIAlertView *)alertView clickedButtonAtIndex:(NSInteger)buttonIndex {
     if (buttonIndex == alertView.cancelButtonIndex) return;
     [self resetAccountState];
     NSString *token = [[[alertView textFieldAtIndex:0] text] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if (![token length]) { [LMCredentials deleteToken]; _message.text = @"Токен удалён."; return; }
+    if (![token length]) { [LMCredentials deleteToken]; _message.text = @"Signed out."; return; }
     NSError *storageError = nil;
     if (![LMCredentials setToken:token error:&storageError]) { [self error:storageError]; return; }
     [alertView textFieldAtIndex:0].text = @"";
@@ -168,18 +211,18 @@ static NSString *LMText(id value) {
 }
 - (void)loadAccountAndLikes:(BOOL)loadLikes {
     NSUInteger generation = ++_generation;
-    _message.text = @"Проверка аккаунта…";
+    _message.text = @"Checking account…";
     [[LMAPIClient sharedClient] accountStatusWithCompletion:^(id result, NSError *error) {
         if (generation != _generation) return;
         if (error) { [self error:error]; return; }
         id account = [result isKindOfClass:[NSDictionary class]] ? [result objectForKey:@"account"] : nil;
         [_userID release]; _userID = [LMText([account isKindOfClass:[NSDictionary class]] ? [account objectForKey:@"uid"] : nil) copy];
-        _message.text = [_userID length] ? @"Аккаунт подключён. Можно искать музыку." : @"Не удалось получить ID аккаунта.";
+        _message.text = [_userID length] ? @"Signed in. Search for music to get started." : @"Could not load your account.";
         if (loadLikes && [_userID length]) [self requestLikes:generation];
     }];
 }
 - (void)requestLikes:(NSUInteger)generation {
-    _message.text = @"Загрузка любимых треков…";
+    _message.text = @"Loading liked tracks…";
     [[LMAPIClient sharedClient] likedTracksForUserID:_userID completion:^(id result, NSError *error) {
         if (generation != _generation) return;
         if (error) { [self error:error]; return; }
@@ -206,7 +249,7 @@ static NSString *LMText(id value) {
     NSUInteger count = MIN((NSUInteger)100, [_likedIDs count] - _likedCursor);
     NSArray *ids = [_likedIDs subarrayWithRange:NSMakeRange(_likedCursor, count)];
     _loadingLikedPage = YES; _moreLikedButton.enabled = NO;
-    _message.text = @"Загрузка следующей страницы…";
+    _message.text = @"Loading more tracks…";
     [[LMAPIClient sharedClient] tracksForIDs:ids completion:^(id tracks, NSError *error) {
         if (generation != _generation) return;
         _loadingLikedPage = NO; _moreLikedButton.enabled = YES;
@@ -215,20 +258,29 @@ static NSString *LMText(id value) {
         NSArray *combined = [tracks isKindOfClass:[NSArray class]] ? [_results arrayByAddingObjectsFromArray:tracks] : _results;
         [self showTracks:combined];
         _moreLikedButton.hidden = _likedCursor >= [_likedIDs count];
-        _message.text = [NSString stringWithFormat:@"Загружено: %lu из %lu", (unsigned long)_likedCursor, (unsigned long)[_likedIDs count]];
+        _message.text = [NSString stringWithFormat:@"Loaded: %lu of %lu", (unsigned long)_likedCursor, (unsigned long)[_likedIDs count]];
     }];
 }
 - (void)libraryActions {
-    UIActionSheet *menu = [[[UIActionSheet alloc] initWithTitle:@"Коллекция и очередь" delegate:self cancelButtonTitle:@"Отмена" destructiveButtonTitle:nil otherButtonTitles:@"Любимые треки", @"Плейлисты", @"Моя волна", @"Переключить перемешивание", @"Переключить повтор", nil] autorelease];
-    [menu showInView:self.view];
+    UIActionSheet *menu = [[[UIActionSheet alloc] initWithTitle:@"Collection and Queue" delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:@"Liked Tracks", @"Playlists", @"My Wave", @"Toggle Shuffle", @"Change Repeat Mode", nil] autorelease];
+    [self presentMenu:menu];
 }
-- (void)actionSheet:(UIActionSheet *)actionSheet clickedButtonAtIndex:(NSInteger)buttonIndex {
-    if (actionSheet.tag == 100) {
+- (void)actionSheet:(UIActionSheet *)actionSheet didDismissWithButtonIndex:(NSInteger)buttonIndex {
+    NSInteger menuTag = actionSheet.tag;
+    NSInteger cancelIndex = actionSheet.cancelButtonIndex;
+    if (actionSheet == _activeMenu) {
+        [_menuDismissTap.view removeGestureRecognizer:_menuDismissTap];
+        _menuDismissTap.delegate = nil;
+        [_menuDismissTap release]; _menuDismissTap = nil;
+        [_activeMenu release]; _activeMenu = nil;
+    }
+    if (buttonIndex < 0 || buttonIndex == cancelIndex) return;
+    if (menuTag == 100) {
         if (buttonIndex == 0) {
             LMLoginController *login = [[[LMLoginController alloc] init] autorelease];
             [self.navigationController pushViewController:login animated:YES];
         } else if (buttonIndex == 1) [self manualToken];
-        else if (buttonIndex == 2) { [[LMOAuthClient sharedClient] cancel]; [self resetAccountState]; [LMCredentials deleteToken]; _message.text = @"Вы вышли из аккаунта."; }
+        else if (buttonIndex == 2) { [[LMOAuthClient sharedClient] cancel]; [self resetAccountState]; [LMCredentials deleteToken]; _message.text = @"Signed out."; }
         return;
     }
     if (buttonIndex == 0) [self liked];
@@ -238,13 +290,13 @@ static NSString *LMText(id value) {
         NSUserDefaults *settings = [NSUserDefaults standardUserDefaults];
         [settings setBool:![settings boolForKey:@"shuffle"] forKey:@"shuffle"];
         [[NSNotificationCenter defaultCenter] postNotificationName:@"LMQueueOptionsChanged" object:self];
-        _message.text = [settings boolForKey:@"shuffle"] ? @"Перемешивание включено." : @"Перемешивание выключено.";
+        _message.text = [settings boolForKey:@"shuffle"] ? @"Shuffle on." : @"Shuffle off.";
     } else if (buttonIndex == 4) {
         NSUserDefaults *settings = [NSUserDefaults standardUserDefaults];
         NSInteger mode = ([settings integerForKey:@"repeatMode"] + 1) % 3;
         [settings setInteger:mode forKey:@"repeatMode"];
         [[NSNotificationCenter defaultCenter] postNotificationName:@"LMQueueOptionsChanged" object:self];
-        _message.text = [[NSArray arrayWithObjects:@"Повтор выключен.", @"Повтор одного трека.", @"Повтор всей очереди.", nil] objectAtIndex:mode];
+        _message.text = [[NSArray arrayWithObjects:@"Repeat off.", @"Repeat one.", @"Repeat all.", nil] objectAtIndex:mode];
     }
 }
 - (void)queueOptionsChanged:(NSNotification *)notification {
@@ -260,7 +312,7 @@ static NSString *LMText(id value) {
 - (void)personalPlaylists {
     [self clearLikedPages];
     NSUInteger generation = ++_generation;
-    _message.text = @"Загрузка плейлистов…";
+    _message.text = @"Loading playlists…";
     [[LMAPIClient sharedClient] accountStatusWithCompletion:^(id result, NSError *error) {
         if (generation != _generation) return;
         if (error) { [self error:error]; return; }
@@ -277,7 +329,7 @@ static NSString *LMText(id value) {
     [self clearLikedPages];
     NSUInteger generation = ++_generation;
     NSUInteger playback = ++_playGeneration;
-    _message.text = @"Загрузка волны…";
+    _message.text = @"Loading My Wave…";
     NSString *afterID = LMText([_currentTrack objectForKey:@"id"]);
     [[LMCatalogClient sharedClient] waveTracksAfterID:[afterID length] ? afterID : nil completion:^(id tracks, NSError *error) {
         if (generation != _generation || playback != _playGeneration) return;
@@ -294,7 +346,7 @@ static NSString *LMText(id value) {
     [_playbackQueue selectIndex:index];
     NSDictionary *track = [_queue objectAtIndex:index];
     NSUInteger generation = ++_playGeneration;
-    _message.text = @"Получение аудиопотока…";
+    _message.text = @"Preparing stream…";
     [[LMAPIClient sharedClient] streamURLForTrackID:LMText([track objectForKey:@"id"]) completion:^(id result, NSError *error) {
         if (generation != _playGeneration) return;
         if (error) { [self error:error]; return; }
@@ -308,11 +360,12 @@ static NSString *LMText(id value) {
     }];
 }
 - (void)downloadCurrent {
-    if (_download) { _message.text = @"Загрузка для офлайна уже идёт."; return; }
-    if (!_currentTrack) { _message.text = @"Сначала выберите трек для воспроизведения."; return; }
+    [self dismissKeyboard];
+    if (_download) { _message.text = @"An offline download is already in progress."; return; }
+    if (!_currentTrack) { _message.text = @"Choose a track first."; return; }
     NSDictionary *track = [[_currentTrack copy] autorelease];
     NSUInteger generation = _generation;
-    _message.text = @"Подготовка загрузки для офлайна…";
+    _message.text = @"Preparing download…";
     [[LMAPIClient sharedClient] streamURLForTrackID:LMText([track objectForKey:@"id"]) completion:^(id result, NSError *error) {
         if (generation != _generation || _download) return;
         if (error) { [self error:error]; return; }
@@ -324,13 +377,13 @@ static NSString *LMText(id value) {
         if ([raw length] > 60) raw = [raw substringToIndex:60];
         NSString *name = [[raw componentsSeparatedByCharactersInSet:[[NSCharacterSet alphanumericCharacterSet] invertedSet]] componentsJoinedByString:@"_"];
         NSString *path = [directory stringByAppendingPathComponent:[name stringByAppendingPathExtension:@"mp3"]];
-        if ([[NSFileManager defaultManager] fileExistsAtPath:path]) { _message.text = @"Трек уже сохранён на устройстве."; return; }
-        _message.text = @"Загрузка MP3 для офлайна…\nФайл появится во вкладке «На устройстве».";
+        if ([[NSFileManager defaultManager] fileExistsAtPath:path]) { _message.text = @"This track is already saved."; return; }
+        _message.text = @"Downloading MP3…\nFind it under On Device.";
         _download = [[LMFileDownload alloc] initWithURL:result destination:path completion:^(NSURL *file, NSError *downloadError) {
             (void)file;
             [_download release]; _download = nil;
             if (generation != _generation) return;
-            if (downloadError) [self error:downloadError]; else _message.text = @"Трек сохранён во вкладке «На устройстве».";
+            if (downloadError) [self error:downloadError]; else _message.text = @"Saved under On Device.";
         }];
         [_download start];
     }];
@@ -348,7 +401,7 @@ static NSString *LMText(id value) {
     [_currentTrack release]; _currentTrack = [track copy];
     [[NSNotificationCenter defaultCenter] postNotificationName:@"LMNowPlayingChanged" object:track];
     [_player play];
-    _playButton.title = @"Пауза";
+    _playButton.title = @"Pause";
     _message.text = LMText([track objectForKey:@"title"]);
     [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo = [NSDictionary dictionaryWithObject:LMText([track objectForKey:@"title"]) forKey:MPMediaItemPropertyTitle];
 }
@@ -356,7 +409,8 @@ static NSString *LMText(id value) {
     if (_player.currentItem) [_player.currentItem removeObserver:self forKeyPath:@"status" context:self];
 }
 - (void)showNowPlaying {
-    if (!_currentTrack) { _message.text = @"Сначала выберите трек."; return; }
+    [self dismissKeyboard];
+    if (!_currentTrack) { _message.text = @"Choose a track first."; return; }
     if ([self.navigationController.topViewController isKindOfClass:[LMNowPlayingController class]]) return;
     LMNowPlayingController *controller = [[[LMNowPlayingController alloc] initWithPlayer:_player track:_currentTrack] autorelease];
     controller.toolbarItems = self.toolbarItems;
@@ -373,32 +427,33 @@ static NSString *LMText(id value) {
 }
 - (void)playerItemStatusChanged:(AVPlayerItem *)item {
     if (item != _player.currentItem) return;
-    if (item.status == AVPlayerItemStatusFailed) { [_player pause]; _playButton.title = @"Играть"; [self error:item.error]; }
+    if (item.status == AVPlayerItemStatusFailed) { [_player pause]; _playButton.title = @"Play"; [self error:item.error]; }
 }
 - (void)togglePlay {
+    [self dismissKeyboard];
     if (!_player.currentItem) { [self pauseOnline]; return; }
     if (_player.rate > 0) [self pauseOnline];
     else [self resumeOnline];
 }
-- (void)pauseOnline { ++_playGeneration; [_player pause]; _playButton.title = @"Играть"; }
+- (void)pauseOnline { ++_playGeneration; [_player pause]; _playButton.title = @"Play"; }
 - (void)resumeOnline {
     if (!_player.currentItem) return;
     ++_playGeneration;
     NSError *error = nil;
     if (![[AVAudioSession sharedInstance] setActive:YES error:&error]) { [self error:error]; return; }
     [[NSNotificationCenter defaultCenter] postNotificationName:@"LMOnlineWillPlay" object:self];
-    [_player play]; _playButton.title = @"Пауза";
+    [_player play]; _playButton.title = @"Pause";
 }
-- (void)previous { NSInteger index = [_playbackQueue previousIndex]; if (_playbackQueue && index >= 0) [self playIndex:index]; }
-- (void)next { NSInteger index = [_playbackQueue nextIndexAutomatically:NO]; if (_playbackQueue && index >= 0) [self playIndex:index]; else if (_waveMode) [self loadWave]; }
+- (void)previous { [self dismissKeyboard]; NSInteger index = [_playbackQueue previousIndex]; if (_playbackQueue && index >= 0) [self playIndex:index]; }
+- (void)next { [self dismissKeyboard]; NSInteger index = [_playbackQueue nextIndexAutomatically:NO]; if (_playbackQueue && index >= 0) [self playIndex:index]; else if (_waveMode) [self loadWave]; }
 - (void)ended:(NSNotification *)notification {
     if (notification.object != _player.currentItem) return;
     NSInteger index = _playbackQueue ? [_playbackQueue nextIndexAutomatically:YES] : -1;
     if (index >= 0) [self playIndex:index];
     else if (_waveMode) [self loadWave];
-    else _playButton.title = @"Играть";
+    else _playButton.title = @"Play";
 }
-- (void)otherPlayback:(NSNotification *)notification { ++_playGeneration; [_player pause]; _playButton.title = @"Играть"; }
+- (void)otherPlayback:(NSNotification *)notification { ++_playGeneration; [_player pause]; _playButton.title = @"Play"; }
 - (void)interrupted:(NSNotification *)notification {
     if (![NSThread isMainThread]) { [self performSelectorOnMainThread:@selector(interrupted:) withObject:notification waitUntilDone:NO]; return; }
     if ([[[notification userInfo] objectForKey:AVAudioSessionInterruptionTypeKey] unsignedIntegerValue] == AVAudioSessionInterruptionTypeBegan) [self otherPlayback:notification];
@@ -427,7 +482,7 @@ static NSString *LMText(id value) {
         [self clearLikedPages];
         NSDictionary *item = [_results objectAtIndex:indexPath.row];
         NSUInteger generation = ++_generation;
-        _message.text = @"Загрузка треков…";
+        _message.text = @"Loading tracks…";
         LMAPICompletion completion = ^(id tracks, NSError *error) {
             if (generation != _generation) return;
             if (error) [self error:error]; else [self showTracks:tracks];
@@ -450,6 +505,12 @@ static NSString *LMText(id value) {
 }
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [_menuDismissTap.view removeGestureRecognizer:_menuDismissTap];
+    _menuDismissTap.delegate = nil;
+    [_menuDismissTap release];
+    _activeMenu.delegate = nil;
+    [_activeMenu dismissWithClickedButtonIndex:-1 animated:NO];
+    [_activeMenu release];
     [self stopObservingItem];
     [_player pause]; [_player release];
     [_proxy stop]; [_proxy release];
