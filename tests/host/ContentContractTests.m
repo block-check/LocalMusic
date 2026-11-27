@@ -18,7 +18,7 @@ static unsigned checks, failures;
     [requests addObject:request];
     if (![fixtures count]) { completion(nil,nil,[NSError errorWithDomain:@"Fixture" code:999 userInfo:nil]); return nil; }
     NSDictionary *fixture = [[[fixtures objectAtIndex:0] retain] autorelease]; [fixtures removeObjectAtIndex:0];
-    completion([fixture objectForKey:@"data"],nil,[fixture objectForKey:@"error"]); return nil;
+    completion([fixture objectForKey:@"data"],[fixture objectForKey:@"response"],[fixture objectForKey:@"error"]); return nil;
 }
 + (NSOperation *)downloadURL:(NSURL *)url toPath:(NSString *)path completion:(LMHTTPCompletion)completion { return nil; }
 + (BOOL)streamRequest:(NSURLRequest *)request response:(BOOL (^)(NSHTTPURLResponse *))response data:(BOOL (^)(NSData *))data cancelled:(BOOL (^)(void))cancelled error:(NSError **)error { return NO; }
@@ -28,6 +28,45 @@ static void Body(NSString *text) { [fixtures addObject:[NSDictionary dictionaryW
 static void JSON(id value) { [fixtures addObject:[NSDictionary dictionaryWithObject:[NSJSONSerialization dataWithJSONObject:value options:0 error:NULL] forKey:@"data"]]; }
 static void Missing(NSInteger code) { [fixtures addObject:[NSDictionary dictionaryWithObject:[NSError errorWithDomain:@"LocalMusic.Transport" code:code userInfo:nil] forKey:@"error"]]; }
 static void LyricsMetadata(NSString *url) { JSON([NSDictionary dictionaryWithObject:[NSDictionary dictionaryWithObject:url forKey:@"downloadUrl"] forKey:@"result"]); }
+static void HTTPFailure(NSInteger code) {
+    NSHTTPURLResponse *response = [[[NSHTTPURLResponse alloc] initWithURL:[NSURL URLWithString:@"https://api.music.yandex.net/tracks/123/lyrics"] statusCode:code HTTPVersion:@"HTTP/1.1" headerFields:[NSDictionary dictionary]] autorelease];
+    NSError *error=[NSError errorWithDomain:@"LocalMusic.Transport" code:code userInfo:[NSDictionary dictionaryWithObject:@"The server rejected the request. Check your token and subscription." forKey:NSLocalizedDescriptionKey]];
+    [fixtures addObject:[NSDictionary dictionaryWithObjectsAndKeys:response,@"response",error,@"error",nil]];
+}
+static void TestLyricsErrorClassification(void) {
+    NSString *cdn=@"https://music-lyrics.s3-private.mds.yandex.net/fixture";
+    __block id result=nil; __block NSError *failure=nil;
+    Reset(); HTTPFailure(404); HTTPFailure(404);
+    [[LMContentClient sharedClient] lyricsForTrackID:@"123" completion:^(id value,NSError *error){result=value;failure=error;}];
+    CHECK(!result && failure.code==404 && [requests count]==2,"real HTTP404 status becomes unavailable after one TEXT fallback");
+    CHECK([[failure localizedDescription] rangeOfString:@"token" options:NSCaseInsensitiveSearch].location==NSNotFound,"missing lyrics never blames token");
+    for (NSNumber *status in [NSArray arrayWithObjects:@401,@403,@500,@502,nil]) {
+        Reset(); HTTPFailure([status integerValue]); result=nil;failure=nil;
+        [[LMContentClient sharedClient] lyricsForTrackID:@"123" completion:^(id value,NSError *error){result=value;failure=error;}];
+        CHECK(!result && failure.code==[status integerValue] && [requests count]==1,"API HTTPauth/permission/server status remains distinct without fallback");
+        CHECK([failure.domain isEqual:@"LocalMusic.Content"] && [[failure localizedDescription] rangeOfString:@"token" options:NSCaseInsensitiveSearch].location==NSNotFound,"HTTPerrors use lyrics-specific message without token-invalid claim");
+        CHECK([fixtureToken isEqual:@"fixture_only_token"],"lyrics failure never removes account credentials");
+    }
+    NSArray *errors=[NSArray arrayWithObjects:@"internal-error",[NSNull null],@42,[NSArray array], [NSDictionary dictionaryWithObject:@"something-new" forKey:@"name"], [NSDictionary dictionaryWithObject:[NSNull null] forKey:@"name"],nil];
+    for (id apiError in errors) {
+        Reset(); JSON([NSDictionary dictionaryWithObject:apiError forKey:@"error"]); result=nil;failure=nil;
+        [[LMContentClient sharedClient] lyricsForTrackID:@"123" completion:^(id value,NSError *error){result=value;failure=error;}];
+        CHECK(!result && failure.code==4 && [requests count]==1,"unknown or malformed APIerror is generic, never fabricated401");
+        CHECK([fixtureToken isEqual:@"fixture_only_token"],"unknown APIerror preserves credentials");
+    }
+    for (id apiError in [NSArray arrayWithObjects:@"not-found",[NSDictionary dictionaryWithObject:@"lyrics-not-found" forKey:@"name"],nil]) {
+        Reset(); JSON([NSDictionary dictionaryWithObject:apiError forKey:@"error"]); HTTPFailure(404); result=nil;failure=nil;
+        [[LMContentClient sharedClient] lyricsForTrackID:@"123" completion:^(id value,NSError *error){result=value;failure=error;}];
+        CHECK(!result && failure.code==404 && [requests count]==2,"explicit missing APIenvelope uses one fallback, not authorization");
+    }
+    for (NSNumber *status in [NSArray arrayWithObjects:@401,@403,nil]) {
+        Reset(); LyricsMetadata(cdn); HTTPFailure([status integerValue]); result=nil;failure=nil;
+        [[LMContentClient sharedClient] lyricsForTrackID:@"123" completion:^(id value,NSError *error){result=value;failure=error;}];
+        CHECK(!result && failure.code==403 && [requests count]==2,"signed CDN401/403 means unavailable download, not OAuth401");
+        CHECK([[failure localizedDescription] rangeOfString:@"expired"].location!=NSNotFound && [fixtureToken isEqual:@"fixture_only_token"],"signed URL failure has accurate message and preserves account");
+        CHECK([[requests lastObject] valueForHTTPHeaderField:@"Authorization"]==nil,"failed CDN request still has no OAuth");
+    }
+}
 static double At(NSDictionary *parsed, NSUInteger i) { return [[[[parsed objectForKey:@"lines"] objectAtIndex:i] objectForKey:@"time"] doubleValue]; }
 
 static void TestLRC(void) {
@@ -122,7 +161,7 @@ static void TestLyricsRequests(void) {
 }
 int main(void) {
     NSAutoreleasePool *pool = [NSAutoreleasePool new]; requests=[NSMutableArray new];fixtures=[NSMutableArray new];
-    TestLRC();TestCovers();TestLyricsRequests();
+    TestLRC();TestCovers();TestLyricsRequests();TestLyricsErrorClassification();
     printf("Content contract checks: %u, failures: %u\n",checks,failures);
     [requests release];[fixtures release];[pool drain];return failures?1:0;
 }

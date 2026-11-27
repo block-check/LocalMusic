@@ -178,6 +178,7 @@ static BOOL LMWrite(NSData *chunk, FILE *file, NSMutableData *memory, unsigned l
     NSString *_outputPath;
     LMHTTPCompletion _completion;
     BOOL _delivered;
+    int _activeSocket; /* Worker owns close; cancel only interrupts I/O. */
     BOOL (^_streamResponse)(NSHTTPURLResponse *);
     BOOL (^_streamData)(NSData *);
     BOOL (^_streamCancelled)(void);
@@ -192,7 +193,7 @@ static BOOL LMWrite(NSData *chunk, FILE *file, NSMutableData *memory, unsigned l
 
 @implementation LMHTTPOperation
 - (id)initWithRequest:(NSURLRequest *)request outputPath:(NSString *)path completion:(LMHTTPCompletion)completion {
-    if ((self = [super init])) { _request = [request copy]; _outputPath = [path copy]; _completion = completion ? Block_copy(completion) : NULL; }
+    if ((self = [super init])) { _activeSocket = -1; _request = [request copy]; _outputPath = [path copy]; _completion = completion ? Block_copy(completion) : NULL; }
     return self;
 }
 - (void)main {
@@ -210,6 +211,9 @@ static BOOL LMWrite(NSData *chunk, FILE *file, NSMutableData *memory, unsigned l
 }
 - (void)cancel {
     [super cancel];
+    @synchronized(self) {
+        if (_activeSocket >= 0) shutdown(_activeSocket, SHUT_RDWR);
+    }
     if (![self isExecuting]) [self deliverData:nil response:nil error:LMHTTPError(NSURLErrorCancelled, @"Request cancelled.")];
 }
 - (void)deliverData:(NSData *)data response:(NSHTTPURLResponse *)response error:(NSError *)error {
@@ -233,9 +237,12 @@ static BOOL LMWrite(NSData *chunk, FILE *file, NSMutableData *memory, unsigned l
         NSData *formBody = [_request HTTPBody];
         BOOL oauthPost = LMTransportOAuthRequestAllowed([host UTF8String], [[_request HTTPMethod] UTF8String],
             [[url path] UTF8String], [formBody length]) && ![url query] && ![url fragment] && !_outputPath && !_streamResponse && !_streamData;
+        BOOL likePost = LMTransportLikeRequestAllowed([host UTF8String], [[_request HTTPMethod] UTF8String],
+            [[url path] UTF8String], [formBody bytes], [formBody length]) && ![url query] && ![url fragment] && !_outputPath && !_streamResponse && !_streamData;
+        BOOL formPost = oauthPost || likePost;
         if (![[[url scheme] lowercaseString] isEqualToString:@"https"] || [url user] || [url password] ||
             ([url port] && [[url port] integerValue] != 443) ||
-            (!oauthPost && ((!apiHost && !LMTransportResourceHostAllowed([host UTF8String])) ||
+            (!formPost && ((!apiHost && !LMTransportResourceHostAllowed([host UTF8String])) ||
             ![[_request HTTPMethod] isEqualToString:@"GET"]))) {
             error = LMHTTPError(1, @"An unsafe request address or method was rejected."); return;
         }
@@ -243,6 +250,12 @@ static BOOL LMWrite(NSData *chunk, FILE *file, NSMutableData *memory, unsigned l
             [_request HTTPBodyStream] || [_request valueForHTTPHeaderField:@"Authorization"] ||
             [_request valueForHTTPHeaderField:@"Cookie"] || [_request valueForHTTPHeaderField:@"Range"] || [_request valueForHTTPHeaderField:@"If-Range"])) {
             error = LMHTTPError(1, @"Unsupported authorization request parameters."); return;
+        }
+        if (likePost && (![[[_request valueForHTTPHeaderField:@"Content-Type"] lowercaseString] isEqualToString:@"application/x-www-form-urlencoded"] ||
+            [_request HTTPBodyStream] || ![[_request valueForHTTPHeaderField:@"Authorization"] hasPrefix:@"OAuth "] ||
+            [[_request valueForHTTPHeaderField:@"Authorization"] length] <= 6 ||
+            [_request valueForHTTPHeaderField:@"Cookie"] || [_request valueForHTTPHeaderField:@"Range"] || [_request valueForHTTPHeaderField:@"If-Range"])) {
+            error = LMHTTPError(1, @"Unsupported Like request parameters."); return;
         }
         if ([self isCancelled]) { error = LMHTTPError(NSURLErrorCancelled, @"Request cancelled."); return; }
         NSString *path = [url path];
@@ -259,8 +272,11 @@ static BOOL LMWrite(NSData *chunk, FILE *file, NSMutableData *memory, unsigned l
         if (oauthPost && !LMTransportOAuthRequestAllowed([host UTF8String], "POST", [path UTF8String], [formBody length])) {
             error = LMHTTPError(1, @"Invalid authorization path."); return;
         }
-        NSMutableString *headers = [NSMutableString stringWithFormat:@"%@ %@ HTTP/1.1\r\nHost: %@\r\nConnection: close\r\nAccept-Encoding: identity\r\nUser-Agent: LocalMusic/0.1\r\n", oauthPost ? @"POST" : @"GET", path, host];
-        if (oauthPost) [headers appendFormat:@"Content-Type: application/x-www-form-urlencoded\r\nContent-Length: %lu\r\n", (unsigned long)[formBody length]];
+        if (likePost && !LMTransportLikeRequestAllowed([host UTF8String], "POST", [path UTF8String], [formBody bytes], [formBody length])) {
+            error = LMHTTPError(1, @"Invalid Like request path."); return;
+        }
+        NSMutableString *headers = [NSMutableString stringWithFormat:@"%@ %@ HTTP/1.1\r\nHost: %@\r\nConnection: close\r\nAccept-Encoding: identity\r\nUser-Agent: LocalMusic/0.1\r\n", formPost ? @"POST" : @"GET", path, host];
+        if (formPost) [headers appendFormat:@"Content-Type: application/x-www-form-urlencoded\r\nContent-Length: %lu\r\n", (unsigned long)[formBody length]];
         for (NSString *name in [_request allHTTPHeaderFields]) {
             NSString *lower = [name lowercaseString], *value = [[_request allHTTPHeaderFields] objectForKey:name];
             if (![lower isEqualToString:@"authorization"] && ![lower isEqualToString:@"accept"] && ![lower isEqualToString:@"range"] && ![lower isEqualToString:@"if-range"]) continue;
@@ -287,6 +303,10 @@ static BOOL LMWrite(NSData *chunk, FILE *file, NSMutableData *memory, unsigned l
         if (code) { error = LMHTTPError(code, @"Could not configure TLS for the server."); return; }
         net.fd = LMConnect([host UTF8String], self);
         if (net.fd < 0) { error = LMHTTPError(3, @"Could not connect to the server. Check your network."); return; }
+        @synchronized(self) {
+            _activeSocket = net.fd;
+            if ([self isCancelled]) shutdown(_activeSocket, SHUT_RDWR);
+        }
         mbedtls_ssl_set_bio(&ssl, &net, mbedtls_net_send, mbedtls_net_recv, mbedtls_net_recv_timeout);
         double deadline = LMNow() + 45;
         do {
@@ -295,7 +315,7 @@ static BOOL LMWrite(NSData *chunk, FILE *file, NSMutableData *memory, unsigned l
         } while (code == MBEDTLS_ERR_SSL_WANT_READ || code == MBEDTLS_ERR_SSL_WANT_WRITE);
         if (code || mbedtls_ssl_get_verify_result(&ssl)) { error = LMHTTPError(code ? code : 4, @"The server certificate or secure connection could not be verified."); return; }
         NSMutableData *requestBytes = [NSMutableData dataWithData:[headers dataUsingEncoding:NSUTF8StringEncoding]];
-        if (oauthPost) [requestBytes appendData:formBody];
+        if (formPost) [requestBytes appendData:formBody];
         NSUInteger offset = 0;
         while (offset < [requestBytes length]) {
             if ([self isCancelled] || LMNow() > deadline) { error = LMHTTPError(NSURLErrorCancelled, @"The request was cancelled or timed out."); return; }
@@ -391,6 +411,10 @@ static BOOL LMWrite(NSData *chunk, FILE *file, NSMutableData *memory, unsigned l
         if (file && fflush(file)) { error = LMHTTPError(22, @"Could not save the downloaded file."); return; }
         result = memory;
     } @finally {
+        if ([self isCancelled]) error = LMHTTPError(NSURLErrorCancelled, @"Request cancelled.");
+        /* Clear under the same lock before close so cancel can never shutdown
+         * a descriptor subsequently reused by a different request. */
+        @synchronized(self) { _activeSocket = -1; }
         if (file && fclose(file) && !error) error = LMHTTPError(22, @"Could not finish writing the file.");
         if (error && createdFile) unlink([_outputPath fileSystemRepresentation]);
         /* Do not block sending close_notify after an error/cancellation. */
@@ -421,9 +445,16 @@ static BOOL LMWrite(NSData *chunk, FILE *file, NSMutableData *memory, unsigned l
     @synchronized(self) { if (!queue) { queue = [[NSOperationQueue alloc] init]; [queue setMaxConcurrentOperationCount:2]; } }
     return queue;
 }
++ (NSOperationQueue *)playbackQueue {
+    static NSOperationQueue *queue = nil;
+    @synchronized(self) { if (!queue) { queue = [[NSOperationQueue alloc] init]; [queue setMaxConcurrentOperationCount:2]; } }
+    return queue;
+}
 + (NSOperation *)sendRequest:(NSURLRequest *)request completion:(LMHTTPCompletion)completion {
     LMHTTPOperation *operation = [[[LMHTTPOperation alloc] initWithRequest:request outputPath:nil completion:completion] autorelease];
-    [[self queue] addOperation:operation]; return operation;
+    id marker = [NSURLProtocol propertyForKey:@"LocalMusic.PlaybackPreparation" inRequest:request];
+    NSOperationQueue *queue = [marker isKindOfClass:[NSNumber class]] && [marker boolValue] ? [self playbackQueue] : [self queue];
+    [queue addOperation:operation]; return operation;
 }
 + (NSOperation *)downloadURL:(NSURL *)url toPath:(NSString *)path completion:(LMHTTPCompletion)completion {
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];

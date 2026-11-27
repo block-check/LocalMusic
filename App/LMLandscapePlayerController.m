@@ -1,0 +1,262 @@
+#import "LMLandscapePlayerController.h"
+#import "LMContentClient.h"
+#import "LMVisualAssets.h"
+#import <CoreMedia/CoreMedia.h>
+#import <ImageIO/ImageIO.h>
+#import <dispatch/dispatch.h>
+#include <math.h>
+
+static NSString *LMLandscapeText(id value) {
+    return [value isKindOfClass:[NSString class]] ? value : @"";
+}
+static NSString *LMLandscapeTime(double seconds) {
+    if (!isfinite(seconds) || seconds < 0) return @"0:00";
+    NSInteger value = (NSInteger)MIN(seconds, 86400000.0);
+    return [NSString stringWithFormat:@"%ld:%02ld", (long)(value / 60), (long)(value % 60)];
+}
+
+@implementation LMLandscapePlayerController
+@synthesize controls = _controls;
+- (id)initWithPlayer:(AVPlayer *)player track:(NSDictionary *)track controls:(id<LMLandscapePlayerControls>)controls {
+    if ((self = [super init])) {
+        _player = [player retain];
+        _track = [track isKindOfClass:[NSDictionary class]] ? [track copy] : nil;
+        _controls = controls;
+        self.modalPresentationStyle = UIModalPresentationFullScreen;
+        self.wantsFullScreenLayout = YES;
+    }
+    return self;
+}
+- (UIButton *)button:(NSString *)title action:(SEL)action {
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+    [button setTitle:title forState:UIControlStateNormal];
+    [button setTitleColor:[UIColor colorWithRed:0.05 green:0.36 blue:0.72 alpha:1] forState:UIControlStateNormal];
+    [button setTitleColor:[UIColor grayColor] forState:UIControlStateDisabled];
+    button.titleLabel.font = [UIFont boldSystemFontOfSize:15];
+    button.accessibilityLabel = title;
+    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:button];
+    return button;
+}
+- (UIButton *)iconButton:(NSString *)asset title:(NSString *)title action:(SEL)action {
+    UIButton *button = (UIButton *)[LMVisualAssets buttonWithAsset:asset label:title target:self action:action].customView;
+    [self.view addSubview:button];
+    return button;
+}
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = [UIColor whiteColor];
+    _artwork = [[UIImageView alloc] initWithFrame:CGRectZero];
+    _artwork.contentMode = UIViewContentModeScaleAspectFit;
+    _artwork.backgroundColor = [UIColor colorWithWhite:0.94 alpha:1];
+    [self.view addSubview:_artwork];
+    _titleLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+    _titleLabel.font = [UIFont boldSystemFontOfSize:20];
+    _titleLabel.numberOfLines = 3;
+    _titleLabel.backgroundColor = [UIColor clearColor];
+    [self.view addSubview:_titleLabel];
+    _artistLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+    _artistLabel.font = [UIFont systemFontOfSize:15];
+    _artistLabel.textColor = [UIColor darkGrayColor];
+    _artistLabel.numberOfLines = 2;
+    _artistLabel.backgroundColor = [UIColor clearColor];
+    [self.view addSubview:_artistLabel];
+    _position = [[UISlider alloc] initWithFrame:CGRectZero];
+    _position.enabled = NO;
+    [_position addTarget:self action:@selector(scrubBegin) forControlEvents:UIControlEventTouchDown];
+    [_position addTarget:self action:@selector(scrubEnd) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
+    [_position addTarget:self action:@selector(scrubCancel) forControlEvents:UIControlEventTouchCancel];
+    [self.view addSubview:_position];
+    _timeLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+    _timeLabel.font = [UIFont systemFontOfSize:12];
+    _timeLabel.textColor = [UIColor darkGrayColor];
+    _timeLabel.textAlignment = NSTextAlignmentRight;
+    _timeLabel.backgroundColor = [UIColor clearColor];
+    [self.view addSubview:_timeLabel];
+    _previousButton = [[self iconButton:@"player_prev" title:@"Previous" action:@selector(previous)] retain];
+    _playButton = [[self iconButton:@"player_play" title:@"Play" action:@selector(togglePlay)] retain];
+    _nextButton = [[self iconButton:@"player_next" title:@"Next" action:@selector(next)] retain];
+    _shuffleButton = [(UIButton *)[LMVisualAssets shuffleButtonWithTarget:self action:@selector(toggleShuffle)].customView retain];
+    _shuffleButton.titleLabel.font = [UIFont boldSystemFontOfSize:15];
+    [self.view addSubview:_shuffleButton];
+    _likeButton = [[self button:@"Like" action:@selector(toggleLike)] retain];
+    _doneButton = [[self button:@"Done" action:@selector(done)] retain];
+}
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGFloat width = self.view.bounds.size.width, height = self.view.bounds.size.height;
+    CGFloat gap = 16, cover = MAX(0, MIN(height - 64, width * 0.47 - 2 * gap));
+    CGFloat x = cover + 2 * gap, right = MAX(0, width - x - gap);
+    _artwork.frame = CGRectMake(gap, (height - cover) / 2, cover, cover);
+    _doneButton.frame = CGRectMake(width - 76, 0, 68, 44);
+    CGFloat top = MIN(MAX(48, (height - 256) / 2), MAX(0, height - 256));
+    _titleLabel.frame = CGRectMake(x, top, right, 72);
+    _artistLabel.frame = CGRectMake(x, top + 74, right, 40);
+    _position.frame = CGRectMake(x, top + 116, right, 32);
+    _timeLabel.frame = CGRectMake(x, top + 146, right, 20);
+    CGFloat center = x + right / 2, step = MIN(54.0, (right - 44) / 2);
+    _previousButton.frame = CGRectMake(center - step - 22, top + 168, 44, 44);
+    _playButton.frame = CGRectMake(center - 22, top + 168, 44, 44);
+    _nextButton.frame = CGRectMake(center + step - 22, top + 168, 44, 44);
+    _shuffleButton.frame = CGRectMake(x, top + 212, right / 2, 44);
+    _likeButton.frame = CGRectMake(x + right / 2, top + 212, right / 2, 44);
+}
+- (BOOL)shouldAutorotate { return YES; }
+- (NSUInteger)supportedInterfaceOrientations { return UIInterfaceOrientationMaskLandscape; }
+- (BOOL)shouldAutorotateToInterfaceOrientation:(UIInterfaceOrientation)orientation {
+    return UIInterfaceOrientationIsLandscape(orientation);
+}
+- (UIInterfaceOrientation)preferredInterfaceOrientationForPresentation {
+    UIDeviceOrientation orientation = [UIDevice currentDevice].orientation;
+    if (orientation == UIDeviceOrientationLandscapeLeft) return UIInterfaceOrientationLandscapeRight;
+    if (orientation == UIDeviceOrientationLandscapeRight) return UIInterfaceOrientationLandscapeLeft;
+    UIInterfaceOrientation current = [UIApplication sharedApplication].statusBarOrientation;
+    return UIInterfaceOrientationIsLandscape(current) ? current : UIInterfaceOrientationLandscapeRight;
+}
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    _visible = YES;
+    _savedStatusBarHidden = [UIApplication sharedApplication].statusBarHidden;
+    [[UIApplication sharedApplication] setStatusBarHidden:YES withAnimation:UIStatusBarAnimationNone];
+    [[UIDevice currentDevice] beginGeneratingDeviceOrientationNotifications];
+    _ownsOrientationNotifications = YES;
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(orientationChanged:) name:UIDeviceOrientationDidChangeNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(trackChanged:) name:@"LMNowPlayingChanged" object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(likeStateChanged:) name:@"LMLikeStateChanged" object:nil];
+    [_controls refreshLikeState];
+    [self loadTrack];
+    if (!_timeObserver) {
+        _timeObserver = [[_player addPeriodicTimeObserverForInterval:CMTimeMake(1, 4) queue:dispatch_get_main_queue() usingBlock:^(CMTime time) {
+            if (_visible) [self updatePosition:CMTimeGetSeconds(time)];
+        }] retain];
+    }
+    [self updatePosition:CMTimeGetSeconds(_player.currentTime)];
+}
+- (void)viewWillDisappear:(BOOL)animated {
+    _visible = NO;
+    ++_generation;
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [self removeTimeObserver];
+    if (_ownsOrientationNotifications) {
+        [[UIDevice currentDevice] endGeneratingDeviceOrientationNotifications];
+        _ownsOrientationNotifications = NO;
+    }
+    [[UIApplication sharedApplication] setStatusBarHidden:_savedStatusBarHidden withAnimation:UIStatusBarAnimationNone];
+    [super viewWillDisappear:animated];
+}
+- (void)removeTimeObserver {
+    if (_timeObserver) {
+        [_player removeTimeObserver:_timeObserver];
+        [_timeObserver release]; _timeObserver = nil;
+    }
+}
+- (void)orientationChanged:(NSNotification *)notification {
+    UIDeviceOrientation orientation = [UIDevice currentDevice].orientation;
+    if (_visible && (orientation == UIDeviceOrientationPortrait || orientation == UIDeviceOrientationPortraitUpsideDown)) [self closeManually:NO];
+}
+- (void)trackChanged:(NSNotification *)notification {
+    if (!_visible || [notification.userInfo objectForKey:@"player"] != _player) return;
+    if (!notification.object) { [self closeManually:NO]; return; }
+    if (![notification.object isKindOfClass:[NSDictionary class]]) return;
+    [_track release]; _track = [notification.object copy];
+    _seeking = NO;
+    [self loadTrack];
+    [self updatePosition:CMTimeGetSeconds(_player.currentTime)];
+}
+- (void)loadTrack {
+    NSUInteger generation = ++_generation;
+    [self updateLikeState];
+    _titleLabel.text = LMLandscapeText([_track objectForKey:@"title"]);
+    NSMutableArray *names = [NSMutableArray array];
+    id artists = [_track objectForKey:@"artists"];
+    if ([artists isKindOfClass:[NSArray class]]) for (id artist in artists) {
+        if ([artist isKindOfClass:[NSDictionary class]]) {
+            NSString *name = LMLandscapeText([artist objectForKey:@"name"]);
+            if ([name length]) [names addObject:name];
+        }
+    }
+    NSString *fallback = LMLandscapeText([_track objectForKey:@"artist"]);
+    _artistLabel.text = [names count] ? [names componentsJoinedByString:@", "] : fallback;
+    _artwork.image = [UIImage imageNamed:@"Assets/cover_placeholder"];
+    NSString *uri = LMLandscapeText([_track objectForKey:@"coverUri"]);
+    id albums = [_track objectForKey:@"albums"];
+    if (![uri length] && [albums isKindOfClass:[NSArray class]] && [albums count] && [[albums objectAtIndex:0] isKindOfClass:[NSDictionary class]]) uri = LMLandscapeText([[albums objectAtIndex:0] objectForKey:@"coverUri"]);
+    if (![uri length]) return;
+    [[LMContentClient sharedClient] coverForURI:uri completion:^(id data, NSError *error) {
+        if (!_visible || _closing || generation != _generation || error || ![data isKindOfClass:[NSData class]]) return;
+        CGImageSourceRef source = CGImageSourceCreateWithData((CFDataRef)data, NULL);
+        if (!source) return;
+        NSDictionary *options = [NSDictionary dictionaryWithObjectsAndKeys:
+            (id)kCFBooleanTrue, (id)kCGImageSourceCreateThumbnailFromImageAlways,
+            (id)kCFBooleanTrue, (id)kCGImageSourceCreateThumbnailWithTransform,
+            [NSNumber numberWithInt:256], (id)kCGImageSourceThumbnailMaxPixelSize, nil];
+        CGImageRef image = CGImageSourceCreateThumbnailAtIndex(source, 0, (CFDictionaryRef)options);
+        if (image) { _artwork.image = [UIImage imageWithCGImage:image]; CGImageRelease(image); }
+        CFRelease(source);
+    }];
+}
+- (void)updatePosition:(double)seconds {
+    AVPlayerItem *item = _player.currentItem;
+    double duration = item ? CMTimeGetSeconds(item.duration) : NAN;
+    BOOL validDuration = isfinite(duration) && duration > 0;
+    _position.enabled = validDuration;
+    if (validDuration) _position.maximumValue = (float)duration;
+    if (!_seeking && isfinite(seconds)) _position.value = (float)MAX(0, seconds);
+    _timeLabel.text = [NSString stringWithFormat:@"%@ / %@", LMLandscapeTime(seconds), validDuration ? LMLandscapeTime(duration) : @"–:––"];
+    BOOL playing = _player.rate > 0;
+    NSString *asset = playing ? @"player_pause" : @"player_play";
+    UIImage *image = [LMVisualAssets image:asset];
+    [_playButton setImage:image forState:UIControlStateNormal];
+    [_playButton setImage:[LMVisualAssets image:[asset stringByAppendingString:@"_pressed"]] forState:UIControlStateHighlighted];
+    [_playButton setTitle:image ? nil : (playing ? @"Pause" : @"Play") forState:UIControlStateNormal];
+    _playButton.accessibilityLabel = playing ? @"Pause" : @"Play";
+    BOOL shuffled = [_controls isShuffleEnabled];
+    _shuffleButton.selected = shuffled;
+    _shuffleButton.accessibilityValue = shuffled ? @"On" : @"Off";
+}
+- (void)updateLikeState {
+    BOOL liked = [_controls isCurrentTrackLiked];
+    _likeButton.enabled = [_controls canToggleLike];
+    [_likeButton setTitle:liked ? @"Liked" : @"Like" forState:UIControlStateNormal];
+    [_likeButton setTitleColor:liked ? [UIColor colorWithRed:0.05 green:0.36 blue:0.72 alpha:1] : [UIColor grayColor] forState:UIControlStateNormal];
+    _likeButton.accessibilityLabel = liked ? @"Unlike track" : @"Like track";
+    _likeButton.accessibilityValue = liked ? @"On" : @"Off";
+}
+- (void)likeStateChanged:(NSNotification *)notification {
+    if (_visible && notification.object == _controls) [self updateLikeState];
+}
+- (void)scrubBegin { _seeking = YES; }
+- (void)scrubCancel { _seeking = NO; }
+- (void)scrubEnd {
+    _seeking = NO;
+    AVPlayerItem *item = _player.currentItem;
+    double duration = item ? CMTimeGetSeconds(item.duration) : NAN;
+    if (isfinite(duration) && duration > 0) [_player seekToTime:CMTimeMakeWithSeconds(MIN(duration, MAX(0, _position.value)), 600)];
+}
+- (void)previous { if (!_closing) [_controls landscapePlayerPrevious:self]; }
+- (void)togglePlay { if (!_closing) [_controls landscapePlayerTogglePlay:self]; [self updatePosition:CMTimeGetSeconds(_player.currentTime)]; }
+- (void)next { if (!_closing) [_controls landscapePlayerNext:self]; }
+- (void)toggleShuffle { if (!_closing) [_controls landscapePlayerToggleShuffle:self]; [self updatePosition:CMTimeGetSeconds(_player.currentTime)]; }
+- (void)toggleLike {
+    if (!_closing && [_controls canToggleLike]) [_controls landscapePlayerToggleLike:self];
+    [self updateLikeState];
+}
+- (void)done { [self closeManually:YES]; }
+- (void)closeManually:(BOOL)manual {
+    if (_closing) return;
+    _closing = YES;
+    ++_generation;
+    [self dismissViewControllerAnimated:YES completion:^{
+        [_controls landscapePlayerDidClose:self manually:manual];
+    }];
+}
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    if (_ownsOrientationNotifications) [[UIDevice currentDevice] endGeneratingDeviceOrientationNotifications];
+    [self removeTimeObserver];
+    [_player release]; [_track release]; [_artwork release];
+    [_titleLabel release]; [_artistLabel release]; [_timeLabel release]; [_position release];
+    [_previousButton release]; [_playButton release]; [_nextButton release]; [_shuffleButton release]; [_likeButton release]; [_doneButton release];
+    [super dealloc];
+}
+@end

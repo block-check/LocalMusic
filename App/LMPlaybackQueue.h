@@ -23,4 +23,5 @@ typedef NS_ENUM(NSInteger, LMRepeatMode) {
 - (BOOL)selectIndex:(NSInteger)index;
 - (NSInteger)nextIndexAutomatically:(BOOL)automatic;
 - (NSInteger)previousIndex;
+- (NSInteger)previousIndexForElapsedTime:(NSTimeInterval)elapsed;
 @end

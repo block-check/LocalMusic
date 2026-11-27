@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #import "LMPlaybackQueue.h"
 #include <stdio.h>
+#include <math.h>
 
 static int checks, failures;
 #define CHECK(condition, message) do { ++checks; if (!(condition)) { ++failures; fprintf(stderr, "FAIL: %s\n", message); } } while (0)
@@ -95,9 +96,28 @@ static void Shuffle(void) {
     CHECK(queue.currentIndex == 7 && [queue previousIndex] == -1, "re-enabling shuffle begins at new selected track");
     CHECK([queue selectIndex:12] && queue.currentIndex == 12, "explicit shuffled selection uses original index");
 }
+static void PreviousRestartsCurrentTrack(void) {
+    LMPlaybackQueue *queue = Queue(3, 1);
+    CHECK([queue previousIndexForElapsedTime:4.0] == 1 && queue.currentIndex == 1, "previous after threshold restarts without changing queue position");
+    CHECK([queue nextIndexAutomatically:NO] == 2, "restart leaves subsequent next in original order");
+    CHECK([queue previousIndexForElapsedTime:3.0] == 1, "at the threshold previous still selects previous track");
+    CHECK([queue previousIndexForElapsedTime:0.0] == 0, "previous near start traverses queue");
+    CHECK([queue previousIndexForElapsedTime:1.0] == 0, "first track without repeat restarts");
+    [queue selectIndex:1];
+    CHECK([queue previousIndexForElapsedTime:NAN] == 0, "unknown elapsed time does not imply a played track");
+    [queue selectIndex:1];
+    CHECK([queue previousIndexForElapsedTime:INFINITY] == 0, "indefinite elapsed time does not imply a played track");
+    CHECK([Queue(0, 0) previousIndexForElapsedTime:10] == -1, "empty queue has no restart target");
+    CHECK([Queue(1, 0) previousIndexForElapsedTime:0] == 0, "singleton restarts at its beginning");
+    queue = Queue(7, 3); queue.shuffled = YES;
+    CHECK([queue previousIndexForElapsedTime:9] == 3, "restart preserves selected shuffled track");
+    NSInteger next = [queue nextIndexAutomatically:NO];
+    CHECK(next != 3 && [queue previousIndexForElapsedTime:9] == next, "restart preserves shuffled cursor");
+    CHECK([queue previousIndexForElapsedTime:0] == 3, "early previous follows actual shuffled history");
+}
 int main(void) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-    Linear(); Repeats(); EmptyAndSingleton(); Shuffle();
+    Linear(); Repeats(); EmptyAndSingleton(); Shuffle(); PreviousRestartsCurrentTrack();
     printf("Queue contract checks: %d, failures: %d\n", checks, failures);
     [pool drain]; return failures ? 1 : 0;
 }

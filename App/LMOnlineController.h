@@ -1,10 +1,13 @@
 #import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
+#import "LMLandscapePlayerController.h"
+#import "LMNowPlayingController.h"
 @class LMFileDownload;
 @class LMStreamProxy;
 @class LMPlaybackQueue;
+@class LMAPIRequest;
 
-@interface LMOnlineController : UITableViewController <UISearchBarDelegate, UIAlertViewDelegate, UIActionSheetDelegate, UIGestureRecognizerDelegate> {
+@interface LMOnlineController : UITableViewController <UISearchBarDelegate, UIAlertViewDelegate, UIActionSheetDelegate, UIGestureRecognizerDelegate, LMLandscapePlayerControls, LMNowPlayingActions> {
     NSArray *_results;
     NSArray *_queue;
     NSInteger _queueIndex;
@@ -14,6 +17,7 @@
     UILabel *_message;
     AVPlayer *_player;
     UIBarButtonItem *_playButton;
+    UIBarButtonItem *_shuffleButton;
     NSDictionary *_currentTrack;
     NSString *_userID;
     LMFileDownload *_download;
@@ -26,7 +30,15 @@
     BOOL _loadingLikedPage;
     UIButton *_moreLikedButton;
     LMPlaybackQueue *_playbackQueue;
+    LMAPIRequest *_streamRequest;
+    NSString *_queueOrigin;
     UIActionSheet *_activeMenu;
     UITapGestureRecognizer *_menuDismissTap;
+    LMLandscapePlayerController *_landscapeController;
+    BOOL _landscapeSuppressed, _ownsOrientationNotifications;
+    NSMutableSet *_likedTrackIDs;
+    LMAPIRequest *_likeRequest;
+    NSUInteger _accountGeneration, _likeMutationGeneration;
+    BOOL _loadingLikeState;
 }
 @end

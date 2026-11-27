@@ -4,6 +4,7 @@
 #import "LMTransportRules.h"
 #import <CommonCrypto/CommonDigest.h>
 #import <dispatch/dispatch.h>
+#include <Block.h>
 
 static NSError *LMError(NSInteger code, NSString *message) {
     return [NSError errorWithDomain:@"LocalMusic.API" code:code userInfo:
@@ -24,6 +25,23 @@ static NSString *LMEscape(NSString *value) {
     return escaped;
 }
 
+/* Batch track IDs are positive decimal identifiers, independent of whether
+ * Foundation decoded a JSON number or a string. Preserve arbitrary precision. */
+static NSString *LMBatchTrackID(id value) {
+    if ([value isKindOfClass:[NSNumber class]] &&
+        (value == [NSNumber numberWithBool:YES] || value == [NSNumber numberWithBool:NO])) return nil;
+    NSString *text = [value isKindOfClass:[NSString class]] ? value :
+        ([value isKindOfClass:[NSNumber class]] ? [value stringValue] : nil);
+    if (![text length] || [text length] > 20) return nil;
+    for (NSUInteger i = 0; i < [text length]; i++) {
+        unichar c = [text characterAtIndex:i]; if (c < '0' || c > '9') return nil;
+    }
+    NSUInteger first = 0;
+    while (first + 1 < [text length] && [text characterAtIndex:first] == '0') first++;
+    NSString *number = [text substringFromIndex:first];
+    return [number isEqualToString:@"0"] ? nil : number;
+}
+
 static BOOL LMValidURL(NSURL *url, BOOL authenticated) {
     if (!url || ![[[url scheme] lowercaseString] isEqualToString:@"https"] ||
         [url user] || [url password] || ([url port] && [[url port] integerValue] != 443)) return NO;
@@ -33,20 +51,107 @@ static BOOL LMValidURL(NSURL *url, BOOL authenticated) {
 
 /* The independent TLS transport never follows redirects and has no cookie jar.
  * API credentials are constructed only after validating the exact API origin. */
+@interface LMAPIRequest ()
+- (id)initWithCompletion:(LMAPICompletion)completion;
+- (id)initWithCompletion:(LMAPICompletion)completion playback:(BOOL)playback;
+- (BOOL)isPlayback;
+- (NSUInteger)beginStage;
+- (void)attachOperation:(NSOperation *)operation stage:(NSUInteger)stage;
+- (BOOL)completeStage:(NSUInteger)stage;
+- (void)finishResult:(id)result error:(NSError *)error;
+@end
+@implementation LMAPIRequest
+- (id)initWithCompletion:(LMAPICompletion)completion {
+    return [self initWithCompletion:completion playback:NO];
+}
+- (id)initWithCompletion:(LMAPICompletion)completion playback:(BOOL)playback {
+    if ((self = [super init])) { _completion = completion ? Block_copy(completion) : NULL; _playback = playback; }
+    return self;
+}
+- (BOOL)isPlayback { return _playback; }
+- (BOOL)isCancelled { @synchronized(self) { return _cancelled; } }
+- (NSUInteger)beginStage {
+    @synchronized(self) { return _cancelled || _finished ? 0 : ++_stage; }
+}
+- (void)attachOperation:(NSOperation *)operation stage:(NSUInteger)stage {
+    BOOL reject = NO;
+    @synchronized(self) {
+        reject = _cancelled || _finished || stage != _stage;
+        if (!reject) { [_operation release]; _operation = [operation retain]; }
+    }
+    if (reject) [operation cancel];
+}
+- (BOOL)completeStage:(NSUInteger)stage {
+    @synchronized(self) {
+        if (_cancelled || _finished || stage != _stage) return NO;
+        ++_stage; /* Invalidate synchronous callbacks before sendRequest returns. */
+        [_operation release]; _operation = nil;
+        return YES;
+    }
+}
+- (void)finishResult:(id)result error:(NSError *)error {
+    LMAPICompletion callback = NULL; NSOperation *operation = nil;
+    @synchronized(self) {
+        if (_cancelled || _finished) return;
+        _finished = YES;
+        callback = _completion; _completion = NULL;
+        operation = _operation; _operation = nil;
+    }
+    [operation release];
+    if (callback) { callback(result, error); Block_release(callback); }
+}
+- (void)cancel {
+    LMAPICompletion callback = NULL; NSOperation *operation = nil;
+    @synchronized(self) {
+        if (_cancelled || _finished) return;
+        _cancelled = YES; _finished = YES; ++_stage;
+        callback = _completion; _completion = NULL;
+        operation = _operation; _operation = nil;
+    }
+    /* Detach first: cancellation may synchronously deliver an old callback. */
+    [operation cancel]; [operation release];
+    if (callback) Block_release(callback);
+}
+- (void)dealloc {
+    [_operation cancel]; [_operation release];
+    if (_completion) Block_release(_completion);
+    [super dealloc];
+}
+@end
+
 @interface LMRequest : NSObject
 + (void)startURL:(NSURL *)url authenticated:(BOOL)authenticated json:(BOOL)json completion:(LMAPICompletion)completion;
++ (void)startURL:(NSURL *)url authenticated:(BOOL)authenticated json:(BOOL)json request:(LMAPIRequest *)handle completion:(LMAPICompletion)completion;
++ (void)startURL:(NSURL *)url authenticated:(BOOL)authenticated json:(BOOL)json formBody:(NSData *)body request:(LMAPIRequest *)handle completion:(LMAPICompletion)completion;
 @end
 @implementation LMRequest
 + (void)startURL:(NSURL *)url authenticated:(BOOL)authenticated json:(BOOL)json completion:(LMAPICompletion)completion {
+    LMAPIRequest *handle = [[[LMAPIRequest alloc] init] autorelease];
+    [self startURL:url authenticated:authenticated json:json request:handle completion:completion];
+}
++ (void)startURL:(NSURL *)url authenticated:(BOOL)authenticated json:(BOOL)json request:(LMAPIRequest *)handle completion:(LMAPICompletion)completion {
+    [self startURL:url authenticated:authenticated json:json formBody:nil request:handle completion:completion];
+}
++ (void)startURL:(NSURL *)url authenticated:(BOOL)authenticated json:(BOOL)json formBody:(NSData *)body request:(LMAPIRequest *)handle completion:(LMAPICompletion)completion {
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (!LMValidURL(url, authenticated)) { if (completion) completion(nil, LMError(1, @"An unsafe request address was rejected.")); return; }
+        NSUInteger stage = [handle beginStage];
+        if (!stage) return;
+        if (!LMValidURL(url, authenticated)) { if ([handle completeStage:stage] && completion) completion(nil, LMError(1, @"An unsafe request address was rejected.")); return; }
         NSString *token = authenticated ? [LMCredentials token] : nil;
-        if (authenticated && ![token length]) { if (completion) completion(nil, LMError(2, @"Add an OAuth token first.")); return; }
+        if (authenticated && ![token length]) { if ([handle completeStage:stage] && completion) completion(nil, LMError(2, @"Add an OAuth token first.")); return; }
         NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+        if (body) {
+            [request setHTTPMethod:@"POST"]; [request setHTTPBody:body];
+            [request setValue:@"application/x-www-form-urlencoded" forHTTPHeaderField:@"Content-Type"];
+        }
         [request setValue:json ? @"application/json" : @"application/xml,text/xml" forHTTPHeaderField:@"Accept"];
         if (authenticated) [request setValue:[@"OAuth " stringByAppendingString:token] forHTTPHeaderField:@"Authorization"];
-        [LMHTTPTransport sendRequest:request completion:^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
+        /* Internal scheduling metadata, never an HTTP header. Only stream
+         * resolution composites get the bounded reserved transport queue. */
+        if ([handle isPlayback]) [NSURLProtocol setProperty:[NSNumber numberWithBool:YES] forKey:@"LocalMusic.PlaybackPreparation" inRequest:request];
+        NSOperation *operation = [LMHTTPTransport sendRequest:request completion:^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
             (void)response;
+            if (![handle completeStage:stage]) return;
             if (error) { if (completion) completion(nil, error); return; }
             if (!json) { if (completion) completion(data, nil); return; }
             id envelope = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
@@ -56,6 +161,7 @@ static BOOL LMValidURL(NSURL *url, BOOL authenticated) {
             if (!result || result == [NSNull null]) { if (completion) completion(nil, LMError(8, @"The API response contains no result.")); return; }
             if (completion) completion(result, nil);
         }];
+        [handle attachOperation:operation stage:stage];
     });
 }
 @end
@@ -160,16 +266,75 @@ static BOOL LMValidURL(NSURL *url, BOOL authenticated) {
     NSString *apiType = [[NSDictionary dictionaryWithObjectsAndKeys:@"track", @"tracks", @"artist", @"artists", @"album", @"albums", @"playlist", @"playlists", nil] objectForKey:type];
     [self requestPath:[NSString stringWithFormat:@"/search?text=%@&type=%@&page=0&playlist-in-best=true", LMEscape(text), apiType] completion:completion];
 }
+- (LMAPIRequest *)setTrackID:(NSString *)trackID liked:(BOOL)liked forUserID:(NSString *)userID completion:(LMAPICompletion)completion {
+    LMAPIRequest *handle = [[[LMAPIRequest alloc] initWithCompletion:completion] autorelease];
+    NSString *track = LMBatchTrackID(trackID), *user = LMBatchTrackID(userID);
+    if (!track || !user) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [handle finishResult:nil error:LMError(15, @"Invalid track or account identifier.")]; }); return handle;
+    }
+    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"https://api.music.yandex.net/users/%@/likes/tracks/%@", user, liked ? @"add-multiple" : @"remove"]];
+    NSData *body = [[@"track-ids=" stringByAppendingString:track] dataUsingEncoding:NSUTF8StringEncoding];
+    [LMRequest startURL:url authenticated:YES json:YES formBody:body request:handle completion:^(id result, NSError *error) {
+        if (error) { [handle finishResult:nil error:error]; return; }
+        id revision = [result isKindOfClass:[NSDictionary class]] ? [result objectForKey:@"revision"] : nil;
+        NSString *digits = [revision isKindOfClass:[NSNumber class]] ? [revision stringValue] : nil;
+        BOOL valid = [digits length] && [digits length] <= 20 && revision != [NSNumber numberWithBool:YES] && revision != [NSNumber numberWithBool:NO] &&
+            [digits rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789"] invertedSet]].location == NSNotFound;
+        [handle finishResult:valid ? [NSNumber numberWithBool:YES] : nil error:valid ? nil : LMError(16, @"The server did not confirm the Like update.")];
+    }];
+    return handle;
+}
+- (void)likedAlbumsForUserID:(NSString *)userID completion:(LMAPICompletion)completion {
+    NSString *user = LMBatchTrackID(userID);
+    if (!user) { dispatch_async(dispatch_get_main_queue(), ^{ if (completion) completion(nil, LMError(15, @"Invalid account identifier.")); }); return; }
+    [self requestPath:[NSString stringWithFormat:@"/users/%@/likes/albums?rich=True", user] completion:^(id result, NSError *error) {
+        if (error) { if (completion) completion(nil, error); return; }
+        if (![result isKindOfClass:[NSArray class]]) { if (completion) completion(nil, LMError(14, @"The server returned an invalid album list.")); return; }
+        NSMutableArray *albums = [NSMutableArray array]; NSMutableSet *seen = [NSMutableSet set];
+        for (id wrapper in result) {
+            id album = [wrapper isKindOfClass:[NSDictionary class]] ? [wrapper objectForKey:@"album"] : nil;
+            NSString *identifier = [album isKindOfClass:[NSDictionary class]] ? LMBatchTrackID([album objectForKey:@"id"]) : nil;
+            if (!identifier || [seen containsObject:identifier]) continue;
+            [seen addObject:identifier]; [albums addObject:album];
+        }
+        if (completion) completion(albums, nil);
+    }];
+}
 - (void)likedTracksForUserID:(NSString *)userID completion:(LMAPICompletion)completion {
     [self requestPath:[NSString stringWithFormat:@"/users/%@/likes/tracks", LMEscape(userID)] completion:completion];
 }
 - (void)tracksForIDs:(NSArray *)trackIDs completion:(LMAPICompletion)completion {
     NSMutableArray *ids = [NSMutableArray array];
-    for (id item in trackIDs) if ([item isKindOfClass:[NSString class]] || [item isKindOfClass:[NSNumber class]]) [ids addObject:[item description]];
-    if (![ids count] || [ids count] > 100) {
+    if ([trackIDs isKindOfClass:[NSArray class]] && [trackIDs count] <= 100) {
+        for (id item in trackIDs) {
+            NSString *identifier = LMBatchTrackID(item);
+            if (identifier && ![ids containsObject:identifier]) [ids addObject:identifier];
+        }
+    }
+    if (![ids count]) {
         dispatch_async(dispatch_get_main_queue(), ^{ if (completion) completion(nil, LMError(12, @"Each request must contain between 1 and 100 tracks.")); }); return;
     }
-    [self requestPath:[NSString stringWithFormat:@"/tracks?track-ids=%@", LMEscape([ids componentsJoinedByString:@","])] completion:completion];
+    [self requestPath:[NSString stringWithFormat:@"/tracks?track-ids=%@", LMEscape([ids componentsJoinedByString:@","])] completion:^(id result, NSError *error) {
+        if (error) { if (completion) completion(nil, error); return; }
+        if (![result isKindOfClass:[NSArray class]]) {
+            if (completion) completion(nil, LMError(14, @"The server returned an invalid track list.")); return;
+        }
+        NSMutableDictionary *matching = [NSMutableDictionary dictionary];
+        for (id track in result) {
+            if (![track isKindOfClass:[NSDictionary class]]) continue;
+            NSString *identifier = LMBatchTrackID([track objectForKey:@"id"]);
+            id available = [track objectForKey:@"available"];
+            if (!identifier || ![ids containsObject:identifier] || [matching objectForKey:identifier] ||
+                [track objectForKey:@"error"] ||
+                (available && (![available isKindOfClass:[NSNumber class]] || ![available boolValue]))) continue;
+            [matching setObject:track forKey:identifier];
+        }
+        NSMutableArray *ordered = [NSMutableArray array];
+        for (NSString *identifier in ids) {
+            id track = [matching objectForKey:identifier]; if (track) [ordered addObject:track];
+        }
+        if (completion) completion(ordered, nil);
+    }];
 }
 - (void)playlistsForUserID:(NSString *)userID completion:(LMAPICompletion)completion {
     [self requestPath:[NSString stringWithFormat:@"/users/%@/playlists/list", LMEscape(userID)] completion:completion];
@@ -177,9 +342,11 @@ static BOOL LMValidURL(NSURL *url, BOOL authenticated) {
 - (void)playlistForUserID:(NSString *)userID kind:(NSString *)kind completion:(LMAPICompletion)completion {
     [self requestPath:[NSString stringWithFormat:@"/users/%@/playlists/%@", LMEscape(userID), LMEscape(kind)] completion:completion];
 }
-- (void)streamURLForTrackID:(NSString *)trackID completion:(LMAPICompletion)completion {
-    [self requestPath:[NSString stringWithFormat:@"/tracks/%@/download-info?can_use_streaming=false", LMEscape(trackID)] completion:^(id result, NSError *error) {
-        if (error) { if (completion) completion(nil, error); return; }
+- (LMAPIRequest *)streamURLForTrackID:(NSString *)trackID completion:(LMAPICompletion)completion {
+    LMAPIRequest *handle = [[[LMAPIRequest alloc] initWithCompletion:completion playback:YES] autorelease];
+    NSURL *apiURL = [NSURL URLWithString:[NSString stringWithFormat:@"https://api.music.yandex.net/tracks/%@/download-info?can_use_streaming=false", LMEscape(trackID)]];
+    [LMRequest startURL:apiURL authenticated:YES json:YES request:handle completion:^(id result, NSError *error) {
+        if (error) { [handle finishResult:nil error:error]; return; }
         NSDictionary *selected = nil;
         if ([result isKindOfClass:[NSArray class]]) for (id item in result) {
             if (![item isKindOfClass:[NSDictionary class]] || ![[item objectForKey:@"codec"] isEqual:@"mp3"]) continue;
@@ -191,17 +358,18 @@ static BOOL LMValidURL(NSURL *url, BOOL authenticated) {
             if (!selected || [[item objectForKey:@"bitrateInKbps"] integerValue] < [[selected objectForKey:@"bitrateInKbps"] integerValue]) selected = item;
         }
         NSString *info = [selected objectForKey:@"downloadInfoUrl"];
-        if (![info isKindOfClass:[NSString class]]) { if (completion) completion(nil, LMError(13, @"No MP3 is available. Check your subscription and track availability.")); return; }
+        if (![info isKindOfClass:[NSString class]]) { [handle finishResult:nil error:LMError(13, @"No MP3 is available. Check your subscription and track availability.")]; return; }
         NSURL *url = [NSURL URLWithString:info];
-        if (!LMValidURL(url, NO)) { if (completion) completion(nil, LMError(10, @"An unknown or insecure download server was rejected.")); return; }
-        if ([[selected objectForKey:@"direct"] boolValue]) { if (completion) completion(url, nil); return; }
-        [LMRequest startURL:url authenticated:NO json:NO completion:^(id data, NSError *downloadError) {
-            if (downloadError) { if (completion) completion(nil, downloadError); return; }
+        if (!LMValidURL(url, NO)) { [handle finishResult:nil error:LMError(10, @"An unknown or insecure download server was rejected.")]; return; }
+        if ([[selected objectForKey:@"direct"] boolValue]) { [handle finishResult:url error:nil]; return; }
+        [LMRequest startURL:url authenticated:NO json:NO request:handle completion:^(id data, NSError *downloadError) {
+            if (downloadError) { [handle finishResult:nil error:downloadError]; return; }
             LMDownloadXML *parser = [[[LMDownloadXML alloc] init] autorelease];
             NSError *parseError = nil;
             NSURL *streamURL = [parser streamURLFromData:data error:&parseError];
-            if (completion) completion(streamURL, parseError);
+            [handle finishResult:streamURL error:parseError];
         }];
     }];
+    return handle;
 }
 @end

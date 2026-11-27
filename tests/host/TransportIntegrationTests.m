@@ -40,6 +40,41 @@ static NSString *BundleCA(id self, SEL selector, NSString *name, NSString *type)
 @end
 static double Now(void) { struct timeval t; gettimeofday(&t, NULL); return t.tv_sec + t.tv_usec / 1000000.0; }
 
+@interface CancelFixture : NSObject
++ (void)cancelLater:(NSArray *)arguments;
+@end
+@implementation CancelFixture
++ (void)cancelLater:(NSArray *)arguments {
+    NSAutoreleasePool *pool=[[NSAutoreleasePool alloc] init];
+    usleep([[arguments objectAtIndex:1] unsignedIntValue] * 1000);
+    [[arguments objectAtIndex:0] cancel];
+    [pool drain];
+}
+@end
+
+static int PlaybackLaneScenario(void) {
+    __block BOOL headersA=NO,headersB=NO,playbackSuccess=NO,ordinarySuccess=NO;
+    NSURL *blocked=[NSURL URLWithString:@"https://api.music.yandex.net/lane-block"];
+    NSOperation *a=[[LMHTTPTransport sendRequest:[NSURLRequest requestWithURL:blocked] completion:^(NSData *data,NSHTTPURLResponse *response,NSError *error){ (void)data;(void)error;headersA=response.statusCode==200; }] retain];
+    NSOperation *b=[[LMHTTPTransport sendRequest:[NSURLRequest requestWithURL:blocked] completion:^(NSData *data,NSHTTPURLResponse *response,NSError *error){ (void)data;(void)error;headersB=response.statusCode==200; }] retain];
+    usleep(500000);
+    BOOL occupied=[a isExecuting] && [b isExecuting];
+    NSOperation *ordinary=[[LMHTTPTransport sendRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"https://api.music.yandex.net/lane-unmarked"]] completion:^(NSData *data,NSHTTPURLResponse *response,NSError *error){ ordinarySuccess=!error && response.statusCode==200 && data.length==5; }] retain];
+    NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:[NSURL URLWithString:@"https://api.music.yandex.net/lane-playback"]];
+    [NSURLProtocol setProperty:[NSNumber numberWithBool:YES] forKey:@"LocalMusic.PlaybackPreparation" inRequest:request];
+    double started=Now();
+    NSOperation *playback=[[LMHTTPTransport sendRequest:request completion:^(NSData *data,NSHTTPURLResponse *response,NSError *error){ playbackSuccess=!error && response.statusCode==200 && data.length==5; }] retain];
+    [playback waitUntilFinished]; double elapsed=Now()-started;
+    BOOL ordinaryWaited=![ordinary isExecuting] && ![ordinary isFinished];
+    [a cancel];[b cancel];[a waitUntilFinished];[b waitUntilFinished];[ordinary waitUntilFinished];
+    NSDictionary *report=[NSDictionary dictionaryWithObjectsAndKeys:
+        [NSNumber numberWithBool:occupied],@"twoDefaultWorkersOccupied",[NSNumber numberWithBool:headersA&&headersB],@"blockerHeadersSeen",
+        [NSNumber numberWithBool:playbackSuccess],@"playbackSuccess",[NSNumber numberWithDouble:elapsed],@"playbackElapsed",
+        [NSNumber numberWithBool:ordinaryWaited],@"ordinaryWaited",[NSNumber numberWithBool:ordinarySuccess],@"ordinaryRecovered",nil];
+    NSData *json=[NSJSONSerialization dataWithJSONObject:report options:0 error:NULL];fwrite(json.bytes,1,json.length,stdout);fputc('\n',stdout);
+    [a release];[b release];[ordinary release];[playback release];return 0;
+}
+
 int main(int argc, char **argv) {
     signal(SIGSEGV, CrashTrace);
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
@@ -47,6 +82,7 @@ int main(int argc, char **argv) {
     Method method = class_getInstanceMethod([NSBundle class], @selector(pathForResource:ofType:));
     originalBundlePath = method_setImplementation(method, (IMP)BundleCA);
     NSDictionary *options = [NSJSONSerialization JSONObjectWithData:[[NSString stringWithUTF8String:argv[1]] dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];
+    if ([[options objectForKey:@"playbackLaneScenario"] boolValue]) { int status=PlaybackLaneScenario();[pool drain];return status; }
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:[options objectForKey:@"url"]]];
     NSDictionary *headers = [options objectForKey:@"headers"];
     for (NSString *key in headers) [request setValue:[headers objectForKey:key] forHTTPHeaderField:key];
@@ -66,6 +102,9 @@ int main(int argc, char **argv) {
             bytes = data.length; success = failure == nil; error = [failure retain];
             returnedBody = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
         }];
+        if ([[options objectForKey:@"cancelAfterMilliseconds"] unsignedIntegerValue])
+            [NSThread detachNewThreadSelector:@selector(cancelLater:) toTarget:[CancelFixture class]
+                withObject:[NSArray arrayWithObjects:operation,[options objectForKey:@"cancelAfterMilliseconds"],nil]];
         [operation waitUntilFinished];
     } else success = [LMHTTPTransport streamRequest:request response:^BOOL(NSHTTPURLResponse *response) {
         responseCount++; status = response.statusCode;
@@ -78,11 +117,20 @@ int main(int argc, char **argv) {
     } cancelled:^BOOL {
         return [[options objectForKey:@"cancelled"] boolValue];
     } error:&error];
+    double requestElapsed = Now() - started;
+    __block NSUInteger recoveryCount = 0;
+    for (NSUInteger i = 0; i < [[options objectForKey:@"recoveryRequests"] unsignedIntegerValue] && i < 3; i++) {
+        NSURLRequest *recovery = [NSURLRequest requestWithURL:[NSURL URLWithString:@"https://api.music.yandex.net/length"]];
+        NSOperation *next = [LMHTTPTransport sendRequest:recovery completion:^(NSData *data, NSHTTPURLResponse *response, NSError *failure) {
+            if (!failure && response.statusCode == 200 && data.length == 5) recoveryCount++;
+        }];
+        [next waitUntilFinished];
+    }
     NSDictionary *report = [NSDictionary dictionaryWithObjectsAndKeys:
         [NSNumber numberWithBool:success], @"success", [NSNumber numberWithInteger:status], @"status",
         [NSNumber numberWithUnsignedInteger:responseCount], @"responses", [NSNumber numberWithUnsignedInteger:chunks], @"chunks",
         [NSNumber numberWithUnsignedInteger:bytes], @"bytes", [NSNumber numberWithDouble:firstChunk], @"firstChunk",
-        [NSNumber numberWithDouble:Now() - started], @"elapsed", [NSNumber numberWithBool:sawRange], @"contentRange",
+        [NSNumber numberWithDouble:requestElapsed], @"elapsed", [NSNumber numberWithUnsignedInteger:recoveryCount], @"recoveryCount", [NSNumber numberWithBool:sawRange], @"contentRange",
         [NSNumber numberWithInteger:error ? error.code : 0], @"errorCode", nil];
     if (returnedBody) {
         NSMutableDictionary *withBody = [NSMutableDictionary dictionaryWithDictionary:report];

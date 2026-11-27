@@ -9,6 +9,21 @@ static NSError *LMContentError(NSInteger code, NSString *message) {
     return [NSError errorWithDomain:@"LocalMusic.Content" code:code userInfo:
         [NSDictionary dictionaryWithObject:message forKey:NSLocalizedDescriptionKey]];
 }
+/* Classify HTTP status, not arbitrary API error names, as authorization.
+ * A signed lyrics CDN URL carries no OAuth token; its failures cannot prove
+ * that the account token is invalid. Never modify credentials here. */
+static NSError *LMLyricsRequestError(NSHTTPURLResponse *response, NSError *failure, BOOL resource) {
+    NSInteger status = response.statusCode;
+    if (!status && [[failure domain] isEqual:@"LocalMusic.Transport"] && failure.code >= 100 && failure.code <= 599) status = failure.code;
+    if (status == 404) return LMContentError(404, @"Lyrics are unavailable for this track.");
+    if (status == 401 || status == 403) {
+        if (resource) return LMContentError(403, @"The lyrics download is unavailable or has expired.");
+        return status == 401 ? LMContentError(401, @"Authorization is required to access lyrics.") :
+            LMContentError(403, @"Lyrics access is not permitted for this track or account.");
+    }
+    if (status >= 400) return LMContentError(status, @"The lyrics service could not complete the request. Try again later.");
+    return failure;
+}
 static BOOL LMDigits(NSString *value, unsigned long long maximum, unsigned long long *result) {
     if (![value isKindOfClass:[NSString class]] || ![value length] || [value length] > 20) return NO;
     unsigned long long number = 0;
@@ -178,15 +193,17 @@ static BOOL LMTimestamp(NSString *tag, double *result) {
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:address] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:30];
     [request setValue:[@"OAuth " stringByAppendingString:token] forHTTPHeaderField:@"Authorization"];
     [LMHTTPTransport sendRequest:request completion:^(NSData *data, NSHTTPURLResponse *response, NSError *requestError) {
-        (void)response;
-        NSError *error = requestError; id json = nil;
+        NSError *error = LMLyricsRequestError(response, requestError, NO); id json = nil;
         if (!error && [data isKindOfClass:[NSData class]] && [data length] > 0 && [data length] <= 1024 * 1024) json = [NSJSONSerialization JSONObjectWithData:data options:0 error:&error];
         if (!error && ![json isKindOfClass:[NSDictionary class]]) error = LMContentError(4, @"Invalid lyrics server response.");
         id result = [json isKindOfClass:[NSDictionary class]] ? [json objectForKey:@"result"] : nil;
         id apiError = [json isKindOfClass:[NSDictionary class]] ? [json objectForKey:@"error"] : nil;
         if (!error && apiError) {
             NSString *name = [apiError isKindOfClass:[NSDictionary class]] ? [apiError objectForKey:@"name"] : nil;
-            error = LMContentError([name isEqual:@"not-found"] || [name isEqual:@"lyrics-not-found"] ? 404 : 401, @"Lyrics are unavailable for this track or account.");
+            if ([apiError isKindOfClass:[NSString class]]) name = apiError;
+            BOOL missing = [name isEqual:@"not-found"] || [name isEqual:@"lyrics-not-found"];
+            error = missing ? LMContentError(404, @"Lyrics are unavailable for this track.") :
+                LMContentError(4, @"The lyrics service returned an error. Try again later.");
         }
         if (!error && (!result || result == [NSNull null])) error = LMContentError(404, @"No lyrics are available for this track.");
         if (error) {
@@ -202,7 +219,7 @@ static BOOL LMTimestamp(NSString *tag, double *result) {
         NSURL *url = [NSURL URLWithString:download];
         if ([download length] > 16384 || !LMExactHTTPS(url, @"music-lyrics.s3-private.mds.yandex.net")) { if (completion) completion(nil, LMContentError(1, @"An unknown lyrics server was rejected.")); return; }
         [LMHTTPTransport sendRequest:[NSURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:30] completion:^(NSData *body, NSHTTPURLResponse *downloadResponse, NSError *downloadError) {
-            (void)downloadResponse;
+            downloadError = LMLyricsRequestError(downloadResponse, downloadError, YES);
             if (downloadError) {
                 if ([format isEqual:@"LRC"] && [downloadError code] == 404) [self fetchLyricsForTrackID:trackID format:@"TEXT" completion:completion];
                 else if (completion) completion(nil, downloadError); return;

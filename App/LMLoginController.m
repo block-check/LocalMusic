@@ -2,6 +2,7 @@
 #import "LMOAuthClient.h"
 
 @implementation LMLoginController
+- (NSUInteger)supportedInterfaceOrientations { return UIInterfaceOrientationMaskPortrait; }
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"Sign in with Yandex";

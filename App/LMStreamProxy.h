@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+@class LMAPIRequest;
 
 /* A capability-protected loopback HTTP endpoint for AVPlayer. Upstream remains
  * verified HTTPS; only validated media URLs and Range are forwarded. */
@@ -17,6 +18,7 @@
     BOOL _refreshing;
     NSUInteger _refreshGeneration;
     NSError *_refreshError;
+    LMAPIRequest *_refreshRequest;
 }
 @property(nonatomic, readonly, retain) NSURL *localURL;
 - (id)initWithURL:(NSURL *)remote error:(NSError **)error;

@@ -1,5 +1,6 @@
 #import "LMPlaybackQueue.h"
 #include <stdlib.h>
+#include <math.h>
 
 @implementation LMPlaybackQueue
 @synthesize currentIndex = _currentIndex;
@@ -64,6 +65,13 @@
     else if (_repeatMode == LMRepeatAll) _position = _count - 1;
     else return -1;
     _currentIndex = [[_order objectAtIndex:_position] integerValue]; return _currentIndex;
+}
+
+- (NSInteger)previousIndexForElapsedTime:(NSTimeInterval)elapsed {
+    if (_currentIndex < 0 || !_count) return -1;
+    if (isfinite(elapsed) && elapsed > 3.0) return _currentIndex;
+    NSInteger previous = [self previousIndex];
+    return previous >= 0 ? previous : _currentIndex;
 }
 
 - (void)dealloc { [_order release]; [super dealloc]; }

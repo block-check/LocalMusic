@@ -18,7 +18,8 @@ static NSString *mode;
 static NSMutableArray *requests;
 static int dataCallbacks, cancellationObserved, failures, checks;
 static NSString *refreshMode;
-static int refreshCalls, refreshCompletions;
+static int refreshCalls, refreshCompletions, refreshCancellations;
+static LMStreamProxy *fixtureProxyToStop;
 static void CrashTrace(int number) { void *frames[64]; int count = backtrace(frames, 64); backtrace_symbols_fd(frames, count, STDERR_FILENO); _exit(128 + number); }
 #define CHECK(x, message) do { ++checks; if (!(x)) { ++failures; fprintf(stderr, "FAIL: %s\n", message); } } while (0)
 
@@ -28,9 +29,14 @@ static void CrashTrace(int number) { void *frames[64]; int count = backtrace(fra
  * copied by this fixture (GNU runtime block ownership differs from Apple). */
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wincomplete-implementation"
-@interface LMRefreshFixture : NSObject {
+@implementation LMAPIRequest
+- (void)cancel {}
+- (BOOL)isCancelled { return NO; }
+@end
+@interface LMRefreshFixture : LMAPIRequest {
     LMAPICompletion _callback;
     NSString *_fixtureMode;
+    BOOL _fixtureCancelled, _fixtureFinished;
 }
 - (id)initWithCompletion:(LMAPICompletion)callback mode:(NSString *)fixtureMode;
 - (void)deliver;
@@ -40,24 +46,43 @@ static void CrashTrace(int number) { void *frames[64]; int count = backtrace(fra
     if ((self = [super init])) { _callback = Block_copy(callback); _fixtureMode = [fixtureMode copy]; }
     return self;
 }
+- (BOOL)isCancelled { @synchronized(self) { return _fixtureCancelled; } }
+- (void)cancel {
+    LMAPICompletion callback = NULL;
+    @synchronized(self) {
+        if (_fixtureCancelled || _fixtureFinished) return;
+        _fixtureCancelled = YES;
+        if (![_fixtureMode isEqualToString:@"late"]) { callback = _callback; _callback = NULL; }
+    }
+    @synchronized(lock) { ++refreshCancellations; }
+    if (callback) Block_release(callback);
+}
 - (void)deliver {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-    usleep([_fixtureMode isEqualToString:@"slow"] ? 1000000 : 250000);
-    if ([_fixtureMode isEqualToString:@"failure"]) _callback(nil, [NSError errorWithDomain:@"Fixture" code:1 userInfo:nil]);
-    else _callback([NSURL URLWithString:[_fixtureMode isEqualToString:@"hostile"] ? @"https://untrusted.example.org/file.mp3" : @"https://test.storage.yandex.net/fresh.mp3"], nil);
-    @synchronized(lock) { ++refreshCompletions; }
+    if (![_fixtureMode isEqualToString:@"synchronous"]) usleep(([_fixtureMode isEqualToString:@"slow"] || [_fixtureMode isEqualToString:@"late"]) ? 1000000 : 250000);
+    LMAPICompletion callback = NULL;
+    @synchronized(self) { callback = _callback; _callback = NULL; _fixtureFinished = YES; }
+    if (callback) {
+        if ([_fixtureMode isEqualToString:@"failure"]) callback(nil, [NSError errorWithDomain:@"Fixture" code:1 userInfo:nil]);
+        else callback([NSURL URLWithString:[_fixtureMode isEqualToString:@"hostile"] ? @"https://untrusted.example.org/file.mp3" : @"https://test.storage.yandex.net/fresh.mp3"], nil);
+        @synchronized(lock) { ++refreshCompletions; }
+        Block_release(callback);
+    }
     [pool drain];
 }
-- (void)dealloc { Block_release(_callback); [_fixtureMode release]; [super dealloc]; }
+- (void)dealloc { if (_callback) Block_release(_callback); [_fixtureMode release]; [super dealloc]; }
 @end
 @implementation LMAPIClient
 + (LMAPIClient *)sharedClient { static LMAPIClient *client; @synchronized(self) { if (!client) client = [[self alloc] init]; } return client; }
-- (void)streamURLForTrackID:(NSString *)trackID completion:(LMAPICompletion)completion {
+- (LMAPIRequest *)streamURLForTrackID:(NSString *)trackID completion:(LMAPICompletion)completion {
     NSString *fixtureMode;
     @synchronized(lock) { ++refreshCalls; fixtureMode = [[refreshMode copy] autorelease]; }
     CHECK([trackID isEqualToString:@"fixture-track"], "refresh requests only the proxy's track ID");
     LMRefreshFixture *fixture = [[[LMRefreshFixture alloc] initWithCompletion:completion mode:fixtureMode] autorelease];
-    [NSThread detachNewThreadSelector:@selector(deliver) toTarget:fixture withObject:nil];
+    if ([fixtureMode isEqualToString:@"synchronous"]) [fixture deliver];
+    else [NSThread detachNewThreadSelector:@selector(deliver) toTarget:fixture withObject:nil];
+    if ([fixtureMode isEqualToString:@"stop-before-return"]) [fixtureProxyToStop stop];
+    return fixture;
 }
 + (BOOL)isAllowedMediaURL:(NSURL *)url {
     return [[url scheme] isEqualToString:@"https"] && ![url user] && ![url password] &&
@@ -251,7 +276,7 @@ static void TestConcurrencyAndStop(void) {
 
 static LMStreamProxy *TrackProxy(NSString *fixtureMode, BOOL old) {
     Mode(@"normal");
-    @synchronized(lock) { refreshMode = fixtureMode; refreshCalls = refreshCompletions = 0; }
+    @synchronized(lock) { refreshMode = fixtureMode; refreshCalls = refreshCompletions = refreshCancellations = 0; }
     NSError *error = nil;
     LMStreamProxy *proxy = [[LMStreamProxy alloc] initWithTrackID:@"fixture-track" initialURL:[NSURL URLWithString:@"https://test.storage.yandex.net/initial.mp3"] error:&error];
     CHECK(proxy && !error, "track-aware proxy initializes");
@@ -290,7 +315,29 @@ static void TestSignedURLRefresh(void) {
     double before = Now(); [proxy stop];
     char byte; CHECK(recv(fd, &byte, 1, 0) <= 0 && Now() - before < .5, "stop promptly wakes refresh-pending client"); close(fd);
     usleep(1100000);
-    @synchronized(lock) { CHECK(refreshCompletions == 1 && requests.count == 0, "late refresh completion after stop cannot contact upstream"); }
+    @synchronized(lock) { CHECK(refreshCancellations == 1 && refreshCompletions == 0 && requests.count == 0, "stop cancels pending composite refresh and suppresses completion"); }
+    Finish(proxy);
+    proxy = TrackProxy(@"synchronous", YES);
+    CHECK(Contains(Exchange(proxy, Request(proxy, @"GET", nil)), @"200 OK"), "synchronous refresh completes and plays");
+    CHECK([proxy valueForKey:@"refreshRequest"] == nil, "synchronously finished refresh handle never attached");
+    Finish(proxy);
+    @synchronized(lock) { CHECK(refreshCancellations == 0, "finished synchronous refresh not cancelled again by stop"); }
+
+    proxy = TrackProxy(@"stop-before-return", YES); fixtureProxyToStop = proxy;
+    fd = Connect(proxy); CHECK(Send(fd, Request(proxy, @"GET", nil)), "stop-before-return fixture request sent");
+    CHECK([Read(fd) length] == 0, "stop before handle return closes local client"); close(fd);
+    fixtureProxyToStop = nil;
+    usleep(350000);
+    CHECK([proxy valueForKey:@"refreshRequest"] == nil, "stopped generation rejects returned refresh handle");
+    @synchronized(lock) { CHECK(refreshCancellations == 1 && refreshCompletions == 0 && requests.count == 0, "returned handle cancelled when stop raced API method"); }
+    Finish(proxy);
+
+    proxy = TrackProxy(@"late", YES);
+    fd = Connect(proxy); CHECK(Send(fd, Request(proxy, @"GET", nil)), "late callback fixture request sent");
+    for (int i = 0; i < 30; i++) { int calls; @synchronized(lock) { calls = refreshCalls; } if (calls) break; usleep(10000); }
+    [proxy stop]; (void)Read(fd); close(fd); usleep(1100000);
+    @synchronized(lock) { CHECK(refreshCancellations == 1 && refreshCompletions == 1 && requests.count == 0, "misbehaving late callback after cancellation cannot restart stopped proxy"); }
+    CHECK([proxy valueForKey:@"refreshRequest"] == nil, "late callback leaves refresh handle detached");
     Finish(proxy);
     NSError *error = nil;
     LMStreamProxy *invalid = [[LMStreamProxy alloc] initWithTrackID:@"" initialURL:[NSURL URLWithString:@"https://test.storage.yandex.net/x"] error:&error];

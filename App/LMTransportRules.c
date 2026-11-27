@@ -25,6 +25,19 @@ int LMTransportOAuthRequestAllowed(const char *host, const char *method, const c
     return equal(host, "oauth.yandex.ru") && method && !strcmp(method, "POST") && path &&
         (!strcmp(path, "/device/code") || !strcmp(path, "/token")) && bodyLength > 0 && bodyLength <= 65536;
 }
+static int positiveID(const char *start, size_t length) {
+    if (!start || !length || length > 20 || start[0] == '0') return 0;
+    for (size_t i = 0; i < length; i++) if (start[i] < '0' || start[i] > '9') return 0;
+    return 1;
+}
+int LMTransportLikeRequestAllowed(const char *host, const char *method, const char *path, const void *body, size_t bodyLength) {
+    if (!LMTransportAPIHostAllowed(host) || !method || strcmp(method, "POST") || !path ||
+        strncmp(path, "/users/", 7) || !body || bodyLength <= 10 || bodyLength > 30) return 0;
+    const char *uid = path + 7, *slash = strchr(uid, '/');
+    if (!slash || !positiveID(uid, (size_t)(slash - uid)) ||
+        (strcmp(slash, "/likes/tracks/add-multiple") && strcmp(slash, "/likes/tracks/remove"))) return 0;
+    return !memcmp(body, "track-ids=", 10) && positiveID((const char *)body + 10, bodyLength - 10);
+}
 int LMTransportOAuthStatusAllowed(unsigned status) {
     return status == 200 || status == 400 || status == 401 || status == 403 || status == 429;
 }

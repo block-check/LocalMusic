@@ -156,31 +156,50 @@ static BOOL LMProxyContentRange(NSString *value, BOOL unsatisfied, unsigned long
     if (start) {
         NSString *track = [[_trackID copy] autorelease];
         dispatch_async(dispatch_get_main_queue(), ^{
-            if ([self isStopped]) { [self completeRefresh:nil error:LMProxyError() generation:generation]; return; }
-            [[LMAPIClient sharedClient] streamURLForTrackID:track completion:^(id result, NSError *error) {
+            [_refreshCondition lock];
+            BOOL active = _refreshing && _refreshGeneration == generation && ![self isStopped];
+            [_refreshCondition unlock];
+            if (!active) return;
+            LMAPIRequest *request = [[[LMAPIClient sharedClient] streamURLForTrackID:track completion:^(id result, NSError *error) {
                 NSURL *url = [result isKindOfClass:[NSURL class]] ? result : nil;
                 [self completeRefresh:url error:error generation:generation];
-            }];
+            }] retain];
+            /* A fixture can complete synchronously, or stop/timeout can run
+             * before the API method returns. Never attach its stale handle. */
+            [_refreshCondition lock];
+            active = _refreshing && _refreshGeneration == generation && ![self isStopped];
+            if (active) { _refreshRequest = request; request = nil; }
+            [_refreshCondition unlock];
+            [request cancel]; [request release];
         });
     }
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:30.0];
+    LMAPIRequest *timedOutRequest = nil;
     [_refreshCondition lock];
     while (_refreshing && _refreshGeneration == generation && ![self isStopped]) {
         if (![_refreshCondition waitUntilDate:deadline]) {
             /* Ignore a late completion after timeout or stop. */
-            _refreshing = NO; ++_refreshGeneration;
-            [_refreshError release]; _refreshError = [LMProxyError() retain];
-            [_refreshCondition broadcast]; break;
+            if (_refreshing && _refreshGeneration == generation) {
+                _refreshing = NO; ++_refreshGeneration;
+                timedOutRequest = _refreshRequest; _refreshRequest = nil;
+                [_refreshError release]; _refreshError = [LMProxyError() retain];
+                [_refreshCondition broadcast];
+            }
+            break;
         }
     }
     BOOL fresh = _remoteURLDate && -[_remoteURLDate timeIntervalSinceNow] < 45.0;
     NSURL *snapshot = (![self isStopped] && !_refreshError && !_refreshing && fresh) ? [[_remoteURL retain] autorelease] : nil;
-    [_refreshCondition unlock]; return snapshot;
+    [_refreshCondition unlock];
+    [timedOutRequest cancel]; [timedOutRequest release];
+    return snapshot;
 }
 
 - (void)completeRefresh:(NSURL *)url error:(NSError *)error generation:(NSUInteger)generation {
+    LMAPIRequest *completedRequest = nil;
     [_refreshCondition lock];
     if (_refreshing && _refreshGeneration == generation) {
+        completedRequest = _refreshRequest; _refreshRequest = nil;
         if (![self isStopped] && !error && [LMAPIClient isAllowedMediaURL:url]) {
             [_remoteURL release]; _remoteURL = [url copy];
             [_remoteURLDate release]; _remoteURLDate = [[NSDate date] retain];
@@ -190,6 +209,7 @@ static BOOL LMProxyContentRange(NSString *value, BOOL unsatisfied, unsigned long
         _refreshing = NO; [_refreshCondition broadcast];
     }
     [_refreshCondition unlock];
+    [completedRequest release];
 }
 
 - (BOOL)isStopped { @synchronized(self) { return _stopped; } }
@@ -204,8 +224,11 @@ static BOOL LMProxyContentRange(NSString *value, BOOL unsatisfied, unsigned long
         for (NSNumber *client in _clients) shutdown([client intValue], SHUT_RDWR);
     }
     [_refreshCondition lock];
+    LMAPIRequest *request = _refreshRequest; _refreshRequest = nil;
     _refreshing = NO; ++_refreshGeneration;
     [_refreshCondition broadcast]; [_refreshCondition unlock];
+    /* Cancellation can synchronously release a callback retaining this proxy. */
+    [request cancel]; [request release];
 }
 
 - (void)acceptLoop {

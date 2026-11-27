@@ -124,7 +124,10 @@ class Fixture:
                     '/bad-status': b'HTTP/2 200 OK\r\nContent-Length: 0\r\n\r\n',
                     '/bad-header': b'HTTP/1.1 200 OK\r\nBad Name: value\r\nContent-Length: 0\r\n\r\n',
                 }
-                if path in ['/device/code', '/token']:
+                if path in ['/users/456/likes/tracks/add-multiple', '/users/456/likes/tracks/remove']:
+                    body = b'{"result":{"revision":12}}'
+                    secured.sendall(b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ' + str(len(body)).encode() + b'\r\n\r\n' + body)
+                elif path in ['/device/code', '/token']:
                     if b'return_redirect=1' in request[header_end:]:
                         secured.sendall(b'HTTP/1.1 302 Found\r\nLocation: https://evil.example/\r\nContent-Length: 0\r\n\r\n')
                     elif b'oversized_response=1' in request[header_end:]:
@@ -133,6 +136,12 @@ class Fixture:
                         body = b'{"error":"authorization_pending"}' if path == '/token' else b'{"user_code":"fixture"}'
                         status = b'400 Bad Request' if path == '/token' else b'200 OK'
                         secured.sendall(b'HTTP/1.1 ' + status + b'\r\nContent-Type: application/json\r\nContent-Length: ' + str(len(body)).encode() + b'\r\n\r\n' + body)
+                elif path in ['/cancel-read', '/lane-block']:
+                    # Real TLS handshake/headers complete, then hold the next
+                    # body byte well beyond the cancellation acceptance bound.
+                    secured.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhello')
+                    self.stop.wait(8)
+                    secured.sendall(b'world')
                 elif path == '/progressive':
                     secured.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhello')
                     time.sleep(1.0)
@@ -174,6 +183,15 @@ def run():
                 if result.returncode:
                     raise RuntimeError('Harness failed: ' + result.stderr)
                 return json.loads(result.stdout)
+            before_lane = len(fixture.requests)
+            report = invoke('/unused', playbackLaneScenario=True)
+            check(report['twoDefaultWorkersOccupied'] and report['blockerHeadersSeen'], ('two default requests occupied real TLS body readers', report))
+            check(report['playbackSuccess'] and report['playbackElapsed'] < 3.0, ('reserved playback completes before eight-second blockers release', report))
+            check(report['ordinaryWaited'] and report['ordinaryRecovered'], ('unmarked request waits for default queue capacity then recovers', report))
+            lane_wire = fixture.requests[before_lane:]
+            lane_paths = [wire.split(b' ', 2)[1] for wire in lane_wire]
+            check(lane_paths[:2] == [b'/lane-block', b'/lane-block'] and lane_paths[2:] == [b'/lane-playback', b'/lane-unmarked'], ('actual TLS request ordering proves reservation', lane_paths))
+            check(all(b'LocalMusic.PlaybackPreparation' not in wire for wire in lane_wire), 'private scheduling marker never appears on HTTP wire')
             for path in ['/length', '/chunked', '/eof']:
                 report = invoke(path)
                 check(report['success'] and report['bytes'] == 5 and report['status'] == 200, (path, report))
@@ -190,6 +208,13 @@ def run():
             report = invoke('/progressive')
             check(report['success'] and report['bytes'] == 10 and report['chunks'] >= 2, report)
             check(report['firstChunk'] >= 0 and report['elapsed'] - report['firstChunk'] >= .8, ('not progressive', report))
+            report = invoke('/cancel-read', **{'async': True, 'cancelAfterMilliseconds': 500, 'recoveryRequests': 3})
+            check(not report['success'] and report['errorCode'] == -999, ('active TLS read cancellation status', report))
+            check(report['status'] == 200 and report['responses'] == 1, ('cancellation happened after TLS handshake and response headers', report))
+            check(report['elapsed'] < 3.0, ('cancel must interrupt TLS read, not wait for fixture/15s read timeout', report))
+            # Exercise new descriptors immediately after cancellation; a stale
+            # cancelled operation must not shutdown a reused socket number.
+            check(report['recoveryCount'] == 3, ('same-process requests after socket cancellation', report))
             report = invoke('/length', headers={'Authorization': 'OAuth dummy-fixture-token'})
             check(report['success'] and b'Authorization: OAuth dummy-fixture-token\r\n' in fixture.requests[-1], 'dummy API authorization')
             previous = len(fixture.requests)
@@ -218,6 +243,28 @@ def run():
                 check(not report['success'] and report['errorCode'] != 0, (options, report))
             report = invoke('/length', method='POST')
             check(not report['success'] and report['responses'] == 0, ('POST blocked', report))
+            like_headers = {'Content-Type': 'application/x-www-form-urlencoded', 'Authorization': 'OAuth fixture-only-token'}
+            for action in ['add-multiple', 'remove']:
+                report = invoke('/users/456/likes/tracks/' + action, method='POST', body='track-ids=123', headers=like_headers, **{'async': True})
+                check(report['success'] and 'revision' in report.get('body', ''), ('Like real TLS POST result', action, report))
+                wire = fixture.requests[-1]
+                check(wire.startswith(('POST /users/456/likes/tracks/' + action + ' HTTP/1.1\r\n').encode()) and wire.endswith(b'track-ids=123') and b'Authorization: OAuth fixture-only-token\r\n' in wire, 'Like exact route/form/account header on wire')
+            for changes in [
+                {'url': 'https://fixture.storage.yandex.net/users/456/likes/tracks/add-multiple'},
+                {'url': 'https://api.music.yandex.net/users/456/likes/tracks/other'},
+                {'url': 'https://api.music.yandex.net/users/%34%35%36/likes/tracks/add-multiple'},
+                {'url': 'https://api.music.yandex.net/users/456/likes/tracks/add-multiple?x=1'},
+                {'url': 'https://api.music.yandex.net/users/456/likes/tracks/add-multiple#x'},
+                {'body': 'track-ids=123&extra=1'}, {'body': 'track-ids=123&track-ids=456'},
+                {'body': 'track-ids=0'}, {'body': 'track-ids=%31'}, {'body': 'track-ids=1,2'},
+                {'headers': {'Content-Type': 'application/x-www-form-urlencoded'}},
+                {'headers': {**like_headers, 'Cookie': 'x'}}, {'headers': {**like_headers, 'Range': 'bytes=0-1'}},
+                {'headers': {**like_headers, 'Content-Type': 'application/json'}},
+            ]:
+                options = {'url': 'https://api.music.yandex.net/users/456/likes/tracks/add-multiple', 'method': 'POST', 'body': 'track-ids=123', 'headers': like_headers, 'async': True}
+                options.update(changes); previous = len(fixture.requests)
+                report = invoke('/unused', **options)
+                check(not report['success'] and len(fixture.requests) == previous, ('Like policy rejects before network', changes, report))
             form = {'Content-Type': 'application/x-www-form-urlencoded', 'Accept': 'application/json'}
             body = 'grant_type=device_code&code=fixture&client_id=public-fixture&client_secret=public-fixture-credential'
             report = invoke('/token', url='https://oauth.yandex.ru/token', method='POST', body=body, headers=form, **{'async': True})

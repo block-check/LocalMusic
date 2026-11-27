@@ -17,6 +17,7 @@ def main():
         commands.extend([sys.executable, name] for name in (
             'tools/run_host_api_tests.py', 'tools/run_host_credentials_tests.py',
             'tools/run_host_oauth_tests.py',
+            'tools/run_host_diagnostics_tests.py',
             'tools/run_host_content_tests.py', 'tools/run_host_catalog_tests.py',
             'tools/run_host_queue_tests.py', 'tools/run_host_download_tests.py',
             'tools/run_host_audio_tests.py', 'tools/run_host_library_tests.py',
@@ -24,7 +25,7 @@ def main():
     for command in commands:
         print('\nRunning:', ' '.join(command), flush=True)
         subprocess.run(command, cwd=ROOT, check=True)
-    print('\nSelected local suites passed. UIKit, AVPlayer, iOS backgrounding and real Keychain remain unverified.')
+    print('\nSelected local suites passed. This run does not exercise UIKit, AVPlayer, iOS backgrounding or real Keychain.')
 
 
 if __name__ == '__main__':

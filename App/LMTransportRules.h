@@ -10,6 +10,8 @@ int LMTransportAPIHostAllowed(const char *host);
 /* Exact OAuth origin/endpoints; form bodies are bounded and never streamed. */
 int LMTransportOAuthRequestAllowed(const char *host, const char *method, const char *path, size_t bodyLength);
 int LMTransportOAuthStatusAllowed(unsigned status);
+/* Single-track Like POST only: exact route, UID and form-body validation. */
+int LMTransportLikeRequestAllowed(const char *host, const char *method, const char *path, const void *body, size_t bodyLength);
 /* HTTP field names and encoding values supplied here are normalized lowercase.
  * Duplicate Content-Length / Transfer-Encoding must be rejected before calling. */
 int LMTransportFramingHeader(const char *lowercaseName);

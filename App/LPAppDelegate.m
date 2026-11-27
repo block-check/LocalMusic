@@ -5,19 +5,28 @@
 #import "LMOnlineController.h"
 #import "LMAudioCoordinator.h"
 #import "LMVisualAssets.h"
+#import "LMDiagnosticReport.h"
+
+@interface LMNavigationController : UINavigationController
+@end
+@implementation LMNavigationController
+- (BOOL)shouldAutorotate { return [self.topViewController shouldAutorotate]; }
+- (NSUInteger)supportedInterfaceOrientations { return [self.topViewController supportedInterfaceOrientations]; }
+@end
 
 @implementation LPAppDelegate
 @synthesize window = _window;
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
+    [LMDiagnosticReport install];
     [LMAudioCoordinator sharedCoordinator];
     [application beginReceivingRemoteControlEvents];
     self.window = [[[UIWindow alloc] initWithFrame:[[UIScreen mainScreen] bounds]] autorelease];
     LMOnlineController *online = [[[LMOnlineController alloc] initWithStyle:UITableViewStylePlain] autorelease];
-    UINavigationController *onlineNavigation = [[[UINavigationController alloc] initWithRootViewController:online] autorelease];
+    UINavigationController *onlineNavigation = [[[LMNavigationController alloc] initWithRootViewController:online] autorelease];
 #if LM_ENABLE_LOCAL_LIBRARY
     LPLibraryController *library = [[[LPLibraryController alloc] initWithStyle:UITableViewStylePlain] autorelease];
-    UINavigationController *navigation = [[[UINavigationController alloc] initWithRootViewController:library] autorelease];
+    UINavigationController *navigation = [[[LMNavigationController alloc] initWithRootViewController:library] autorelease];
     navigation.tabBarItem = [[[UITabBarItem alloc] initWithTitle:@"On Device" image:[LMVisualAssets image:@"main_page_icon"] tag:0] autorelease];
     [navigation.tabBarItem setFinishedSelectedImage:[LMVisualAssets image:@"main_page_icon_active"] withFinishedUnselectedImage:[LMVisualAssets image:@"main_page_icon"]];
     onlineNavigation.tabBarItem = [[[UITabBarItem alloc] initWithTitle:@"Yandex" image:[LMVisualAssets image:@"find_icon"] tag:1] autorelease];

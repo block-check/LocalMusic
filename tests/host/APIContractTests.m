@@ -2,6 +2,7 @@
 #import "LMAPIClient.h"
 #import "LMCredentials.h"
 #import "LMHTTPTransport.h"
+#include <Block.h>
 
 static NSMutableArray *requests;
 static NSMutableArray *fixtures;
@@ -17,9 +18,48 @@ static int failures = 0, checks = 0;
 + (void)deleteToken { token = nil; }
 @end
 
+static BOOL deferredTransport;
+static NSMutableArray *pendingOperations;
+static NSUInteger runningOperations;
+@interface DeferredHTTP : NSOperation {
+@public
+    BOOL started, finished;
+    LMHTTPCompletion callback;
+}
+- (id)initWithCompletion:(LMHTTPCompletion)completion;
+- (void)reply:(NSData *)data error:(NSError *)error;
+@end
+static void PumpTransport(void) {
+    for (DeferredHTTP *operation in pendingOperations) {
+        if (runningOperations>=2) break;
+        if (!operation->started && !operation->finished) { operation->started=YES; runningOperations++; }
+    }
+}
+@implementation DeferredHTTP
+- (id)initWithCompletion:(LMHTTPCompletion)completion { if ((self=[super init])) callback=Block_copy(completion); return self; }
+- (void)cancel {
+    [super cancel];
+    if (!finished) { finished=YES; if (started) runningOperations--; [pendingOperations removeObjectIdenticalTo:self]; PumpTransport(); }
+}
+- (void)reply:(NSData *)data error:(NSError *)error {
+    if (!finished) { finished=YES; if (started) runningOperations--; [pendingOperations removeObjectIdenticalTo:self]; PumpTransport(); }
+    /* Intentionally permit a late callback even after cancellation. */
+    callback(data,nil,error);
+}
+- (void)dealloc { Block_release(callback); [super dealloc]; }
+@end
+static NSData *JSONData(id value) { return [NSJSONSerialization dataWithJSONObject:value options:0 error:NULL]; }
+static NSData *StreamInfo(BOOL direct) {
+    NSDictionary *variant=[NSDictionary dictionaryWithObjectsAndKeys:@"mp3",@"codec",@128,@"bitrateInKbps",[NSNumber numberWithBool:NO],@"preview",[NSNumber numberWithBool:direct],@"direct",@"https://test.storage.yandex.net/meta",@"downloadInfoUrl",nil];
+    return JSONData([NSDictionary dictionaryWithObject:[NSArray arrayWithObject:variant] forKey:@"result"]);
+}
 @implementation LMHTTPTransport
 + (NSOperation *)sendRequest:(NSURLRequest *)request completion:(LMHTTPCompletion)completion {
     [requests addObject:[[request copy] autorelease]];
+    if (deferredTransport) {
+        DeferredHTTP *operation=[[[DeferredHTTP alloc] initWithCompletion:completion] autorelease];
+        [pendingOperations addObject:operation]; PumpTransport(); return operation;
+    }
     if (![fixtures count]) {
         completion(nil, nil, [NSError errorWithDomain:@"Tests" code:1 userInfo:nil]); return nil;
     }
@@ -106,6 +146,8 @@ static void TestStreamResolution(void) {
         NSURLRequest *metadata = [requests objectAtIndex:1];
         CHECK([metadata.URL.path isEqualToString:@"/meta"], "modest bitrate chosen and preview excluded");
         CHECK([metadata valueForHTTPHeaderField:@"Authorization"] == nil, "OAuth never sent to metadata CDN");
+        CHECK([[NSURLProtocol propertyForKey:@"LocalMusic.PlaybackPreparation" inRequest:[requests objectAtIndex:0]] boolValue] && [[NSURLProtocol propertyForKey:@"LocalMusic.PlaybackPreparation" inRequest:metadata] boolValue], "both stream preparation stages carry private scheduling marker");
+        CHECK([metadata valueForHTTPHeaderField:@"LocalMusic.PlaybackPreparation"]==nil, "playback marker is not a wire header");
     }
     Reset(); Envelope([NSArray arrayWithObject:DownloadInfo(@"https://evil.test/x", YES, NO, 128)]);
     __block BOOL rejected = NO;
@@ -204,6 +246,124 @@ static void TestMalformedVariants(void) {
     CHECK(rejected && [requests count] == 0, "NSNull search rejected before any request");
 }
 
+static void TestStreamCancellation(void) {
+    Reset(); deferredTransport=YES; pendingOperations=[NSMutableArray new]; runningOperations=0;
+    __block NSUInteger callsA=0,callsB=0,callsC=0,callsD=0;
+    LMAPIClient *api=[LMAPIClient sharedClient];
+    LMAPIRequest *a=[[api streamURLForTrackID:@"1" completion:^(id r,NSError *e){callsA++;}] retain];
+    DeferredHTTP *opA=[[pendingOperations lastObject] retain];
+    LMAPIRequest *b=[[api streamURLForTrackID:@"2" completion:^(id r,NSError *e){callsB++;}] retain];
+    DeferredHTTP *opB=[[pendingOperations lastObject] retain];
+    LMAPIRequest *c=[[api streamURLForTrackID:@"3" completion:^(id r,NSError *e){callsC++;}] retain];
+    DeferredHTTP *opC=[[pendingOperations lastObject] retain];
+    CHECK(opA->started && opB->started && !opC->started && runningOperations==2,"two blocked old transport slots defer the latest request");
+    [a cancel]; [b cancel];
+    CHECK([a isCancelled] && [b isCancelled] && [opA isCancelled] && [opB isCancelled],"composite cancels actual active transport operations");
+    CHECK(opC->started && runningOperations==1,"cancelling obsolete requests frees slots for latest selection");
+    [opA reply:StreamInfo(NO) error:nil]; [opB reply:StreamInfo(NO) error:nil];
+    CHECK(callsA==0 && callsB==0 && [requests count]==3,"late cancelled API replies neither complete nor start a CDN stage");
+    [opC reply:StreamInfo(NO) error:nil];
+    DeferredHTTP *metadata=[[pendingOperations lastObject] retain];
+    CHECK([requests count]==4 && metadata!=opC && metadata->started,"active request advances to its own metadata stage");
+    [c cancel]; [c cancel];
+    CHECK([metadata isCancelled] && runningOperations==0,"cancel switches to metadata child and is idempotent");
+    NSData *xml=[@"<download-info><host>test.storage.yandex.net</host><path>/x.mp3</path><ts>00ab</ts><s>s</s></download-info>" dataUsingEncoding:NSUTF8StringEncoding];
+    [metadata reply:xml error:nil]; CHECK(callsC==0,"late cancelled metadata never completes with a stale stream URL");
+    LMAPIRequest *d=[[api streamURLForTrackID:@"4" completion:^(id result,NSError *error){callsD++;CHECK([result isKindOfClass:[NSURL class]] && !error,"latest direct result succeeds");}] retain];
+    DeferredHTTP *opD=[[pendingOperations lastObject] retain];
+    [opD reply:StreamInfo(YES) error:nil]; [opD reply:StreamInfo(YES) error:nil];
+    CHECK(callsD==1 && ![d isCancelled],"terminal completion is delivered once despite duplicate transport callback");
+    [d cancel]; CHECK(callsD==1,"cancelling finished handle never produces another completion");
+    [a release];[b release];[c release];[d release];[opA release];[opB release];[opC release];[metadata release];[opD release];
+    [pendingOperations release];pendingOperations=nil;deferredTransport=NO;runningOperations=0;
+}
+
+static NSDictionary *BatchTrack(id identifier, id available) {
+    NSMutableDictionary *track=[NSMutableDictionary dictionaryWithObject:@"Fixture Track" forKey:@"title"];
+    if (identifier) [track setObject:identifier forKey:@"id"];
+    if (available) [track setObject:available forKey:@"available"];
+    return track;
+}
+static void TestLikedBatchMembership(void) {
+    Reset();
+    Envelope([NSArray arrayWithObjects:BatchTrack(@3,nil),BatchTrack(@999,nil),BatchTrack(@"2",nil),BatchTrack(@1,nil),nil]);
+    __block NSArray *tracks=nil; __block NSError *failure=nil;
+    [[LMAPIClient sharedClient] tracksForIDs:[NSArray arrayWithObjects:@"0001",@2,@"3",nil] completion:^(id result,NSError *error){tracks=result;failure=error;}];
+    CHECK(!failure && [tracks count]==3,"batch returns only requested records despite extraneous track");
+    CHECK([[[tracks objectAtIndex:0] objectForKey:@"id"] isEqual:@1] && [[[tracks objectAtIndex:1] objectForKey:@"id"] isEqual:@"2"] && [[[tracks objectAtIndex:2] objectForKey:@"id"] isEqual:@3],"reversed APIresponse is reordered to normalized requestedIDs");
+    CHECK([[[requests lastObject] URL].absoluteString rangeOfString:@"track-ids=1%2C2%2C3" options:NSCaseInsensitiveSearch].location!=NSNotFound,"request IDs normalized consistently across strings and numbers");
+    Reset();
+    Envelope([NSArray arrayWithObjects:BatchTrack(@1,[NSNumber numberWithBool:NO]),BatchTrack(@2,[NSNull null]),BatchTrack(@3,@"true"),BatchTrack(@4,[NSNumber numberWithBool:YES]),BatchTrack(@4,nil),BatchTrack(nil,nil),BatchTrack([NSNull null],nil),BatchTrack([NSArray array],nil),BatchTrack(@"abc",nil),BatchTrack(@-1,nil),BatchTrack(@1.5,nil),BatchTrack([NSNumber numberWithBool:YES],nil),BatchTrack(@0,nil),@"malformed row",nil]);
+    tracks=nil;failure=nil;
+    [[LMAPIClient sharedClient] tracksForIDs:[NSArray arrayWithObjects:@1,@2,@3,@4,@5,nil] completion:^(id result,NSError *error){tracks=result;failure=error;}];
+    CHECK(!failure && [tracks count]==1 && [[[tracks objectAtIndex:0] objectForKey:@"id"] isEqual:@4],"unavailable/missing/malformed IDs and availability are skipped, duplicates not repeated");
+    Reset(); Envelope([NSArray arrayWithObjects:BatchTrack(@2,nil),BatchTrack(@1,nil),nil]);
+    tracks=nil;
+    [[LMAPIClient sharedClient] tracksForIDs:[NSArray arrayWithObjects:@"01",@1,[NSNull null],@"invalid",@2,nil] completion:^(id result,NSError *error){tracks=result;failure=error;}];
+    CHECK([tracks count]==2 && [[[tracks objectAtIndex:0] objectForKey:@"id"] isEqual:@1],"duplicate and malformed requested IDs cannot add/reorder unrelated tracks");
+    Reset(); Envelope([NSArray arrayWithObject:BatchTrack(@999,nil)]);tracks=nil;
+    [[LMAPIClient sharedClient] tracksForIDs:[NSArray arrayWithObject:@1] completion:^(id result,NSError *error){tracks=result;failure=error;}];
+    CHECK([tracks isKindOfClass:[NSArray class]] && [tracks count]==0 && !failure,"no matching APItracks yields emptylikedbatch, never recommendations");
+    for (id malformed in [NSArray arrayWithObjects:[NSNull null],@"not array",[NSDictionary dictionary],nil]) {
+        Reset(); __block BOOL rejected=NO;
+        [[LMAPIClient sharedClient] tracksForIDs:malformed completion:^(id result,NSError *error){rejected=!result && error!=nil;}];
+        CHECK(rejected && [requests count]==0,"nonarray input rejects before enumeration or network");
+    }
+    Reset(); Envelope([NSDictionary dictionaryWithObject:@"bad" forKey:@"tracks"]);__block BOOL rejected=NO;
+    [[LMAPIClient sharedClient] tracksForIDs:[NSArray arrayWithObject:@1] completion:^(id result,NSError *error){rejected=!result && error.code==14;}];
+    CHECK(rejected,"nonarray batch response never reaches likedconsumer");
+}
+
+static void TestLikeAndAlbums(void) {
+    for (NSNumber *liked in [NSArray arrayWithObjects:[NSNumber numberWithBool:YES],[NSNumber numberWithBool:NO],nil]) {
+        Reset(); Envelope([NSDictionary dictionaryWithObject:@0 forKey:@"revision"]);
+        __block id result=nil; __block NSError *failure=nil;
+        [[LMAPIClient sharedClient] setTrackID:@"00123" liked:[liked boolValue] forUserID:@"456" completion:^(id r,NSError *e){result=r;failure=e;}];
+        NSURLRequest *request=[requests lastObject];
+        CHECK([result boolValue] && !failure && [requests count]==1,"Like/Unlike succeeds only with numeric revision, including zero");
+        CHECK([request.HTTPMethod isEqual:@"POST"] && [request.URL.path isEqual:[liked boolValue] ? @"/users/456/likes/tracks/add-multiple" : @"/users/456/likes/tracks/remove"],"Like action chooses exact authenticated POST route");
+        CHECK([[[[NSString alloc] initWithData:request.HTTPBody encoding:NSUTF8StringEncoding] autorelease] isEqual:@"track-ids=123"] && [[request valueForHTTPHeaderField:@"Content-Type"] isEqual:@"application/x-www-form-urlencoded"],"Like body is canonical single-track form");
+        CHECK([[request valueForHTTPHeaderField:@"Authorization"] isEqual:@"OAuth local-test-token"] && [request.URL.host isEqual:@"api.music.yandex.net"],"Like OAuth goes only to API");
+        CHECK([NSURLProtocol propertyForKey:@"LocalMusic.PlaybackPreparation" inRequest:request]==nil,"Like mutations do not occupy reserved playback queue");
+    }
+    for (id revision in [NSArray arrayWithObjects:@"12",[NSNull null],[NSNumber numberWithBool:YES],@-1,@1.5,nil]) {
+        Reset();Envelope([NSDictionary dictionaryWithObject:revision forKey:@"revision"]);__block BOOL rejected=NO;
+        [[LMAPIClient sharedClient] setTrackID:@"123" liked:YES forUserID:@"456" completion:^(id r,NSError *e){rejected=!r && e!=nil;}];
+        CHECK(rejected && [requests count]==1,"malformed revision never confirms Like and never replays POST");
+    }
+    Reset();
+    [fixtures addObject:[NSDictionary dictionaryWithObject:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorTimedOut userInfo:nil] forKey:@"error"]];
+    __block NSError *uncertain=nil;
+    [[LMAPIClient sharedClient] setTrackID:@"123" liked:YES forUserID:@"456" completion:^(id r,NSError *e){uncertain=e;}];
+    CHECK(uncertain.code==NSURLErrorTimedOut && [requests count]==1,"uncertain Like timeout is returned without automatic write replay");
+    Reset();Envelope(@"ok");__block BOOL rejected=NO;
+    [[LMAPIClient sharedClient] setTrackID:@"123" liked:YES forUserID:@"456" completion:^(id r,NSError *e){rejected=!r && e!=nil;}];
+    CHECK(rejected && [requests count]==1,"track Like does not mistake generic ok for revision confirmation");
+    for (NSString *bad in [NSArray arrayWithObjects:@"1/other",@"0",@"-1",@"1&other=2",nil]) {
+        Reset();rejected=NO;
+        [[LMAPIClient sharedClient] setTrackID:bad liked:YES forUserID:@"456" completion:^(id r,NSError *e){rejected=!r && e!=nil;}];
+        CHECK(rejected && ![requests count],"Like malformed ID rejects locally");
+    }
+    Reset();token=nil;rejected=NO;
+    [[LMAPIClient sharedClient] setTrackID:@"123" liked:YES forUserID:@"456" completion:^(id r,NSError *e){rejected=!r && e!=nil;}];
+    CHECK(rejected && ![requests count],"Like without OAuth never reaches transport");
+    Reset();Envelope([NSArray arrayWithObjects:
+        [NSDictionary dictionaryWithObjectsAndKeys:@999,@"id",[NSDictionary dictionaryWithObjectsAndKeys:@12,@"id",@"Album",@"title",nil],@"album",nil],
+        [NSDictionary dictionaryWithObject:[NSNull null] forKey:@"album"],
+        [NSDictionary dictionaryWithObject:[NSDictionary dictionaryWithObject:@12 forKey:@"id"] forKey:@"album"],
+        [NSDictionary dictionaryWithObject:[NSDictionary dictionaryWithObject:@"13" forKey:@"id"] forKey:@"album"],nil]);
+    __block NSArray *albums=nil;
+    [[LMAPIClient sharedClient] likedAlbumsForUserID:@"456" completion:^(id r,NSError *e){albums=r;}];
+    CHECK([albums count]==2 && [[[albums objectAtIndex:0] objectForKey:@"id"] isEqual:@12],"liked albums unwrap nested album, not wrapper ID, and skip malformed/duplicates");
+    CHECK([[[requests lastObject] URL].query isEqual:@"rich=True"] && [[requests lastObject] valueForHTTPHeaderField:@"Authorization"]!=nil,"liked albums exact rich query is authenticated");
+    Reset();Envelope([NSDictionary dictionary]);rejected=NO;
+    [[LMAPIClient sharedClient] likedAlbumsForUserID:@"456" completion:^(id r,NSError *e){rejected=!r && e.code==14;}];
+    CHECK(rejected,"malformed liked-albums envelope cannot be mistaken for an album array");
+    Reset();rejected=NO;
+    [[LMAPIClient sharedClient] likedAlbumsForUserID:@"456/other" completion:^(id r,NSError *e){rejected=!r && e!=nil;}];
+    CHECK(rejected && ![requests count],"album collection UID cannot inject a path");
+}
+
 static void TestCollectionRequests(void) {
     Reset(); Envelope([NSArray array]);
     [[LMAPIClient sharedClient] playlistsForUserID:@"123/../?x=1" completion:^(id r, NSError *e) {}];
@@ -220,7 +380,7 @@ static void TestCollectionRequests(void) {
 int main(void) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     requests = [[NSMutableArray alloc] init]; fixtures = [[NSMutableArray alloc] init];
-    TestSearch(); TestEnvelopes(); TestMediaOrigins(); TestStreamResolution(); TestHexAndJSONMetadata(); TestMalformedVariants(); TestCollectionRequests();
+    TestSearch(); TestEnvelopes(); TestMediaOrigins(); TestStreamResolution(); TestHexAndJSONMetadata(); TestMalformedVariants(); TestCollectionRequests(); TestLikedBatchMembership(); TestStreamCancellation(); TestLikeAndAlbums();
     printf("API contract checks: %d, failures: %d\n", checks, failures);
     [requests release]; [fixtures release]; [pool drain];
     return failures ? 1 : 0;

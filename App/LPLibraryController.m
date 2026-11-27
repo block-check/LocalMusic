@@ -167,12 +167,12 @@
 }
 
 - (void)previousTrack {
-    if (_player.currentTime > 3.0) {
+    if (!_queueModel) return;
+    NSInteger index = [_queueModel previousIndexForElapsedTime:_player.currentTime];
+    if (_player && index == _currentIndex) {
         _player.currentTime = 0;
-    } else {
-        NSInteger index = [_queueModel previousIndex];
-        if (_queueModel && index >= 0) [self playIndex:index];
-    }
+        [self updateStatus];
+    } else if (index >= 0) [self playIndex:index];
 }
 
 - (void)nextTrack {

@@ -1,7 +1,7 @@
-# Проверка LocalMusic 0.2
+# Проверка LocalMusic 0.2.3
 
-Проверки выполнены в Ubuntu 24.04 x86_64 / Lima. Они не подтверждают запуск
-на iPhone. Исходный клиент не исполнялся, личные токены не использовались.
+Проверки выполнены в Ubuntu 24.04 x86_64 / Lima. Локальные проверки сами по себе не подтверждают запуск
+на iPhone. Пользователь отдельно подтвердил вход и воспроизведение 0.2.2. Исходный клиент не исполнялся, личные токены не использовались.
 
 ## Общий локальный прогон
 
@@ -11,20 +11,21 @@
 
 | Suite | Результат | Что исполняется |
 |---|---|---|
-| Python unittest | 54 теста прошли | ZIP/Mach-O/ObjC metadata, ARM/Thumb, подписи, импорт PNG, ресурсные отчёты; два теста запускают C harness |
+| Python unittest | 55 тестов прошли | ZIP/Mach-O/ObjC metadata, ARM/Thumb, подписи, импорт PNG, ресурсные отчёты; два теста запускают C harness |
 | HTTP rules C harness | 36 проверок прошли | Production Range/request/capability validators |
 | Transport rules C harness | 61 проверка прошла | Production числа, домены, framing и размеры |
-| API contract | 72 проверки прошли | Production API-клиент, JSON/XML/URL/MD5, фикстуры сети |
+| API contract | 158 проверок прошли | Production API-клиент, JSON/XML/URL/MD5, фикстуры сети |
 | Credentials contract | 30 проверок прошли | Production Keychain-вызовы с тестовым SecItem backend |
 | Device OAuth | 103 проверки прошли | Production state machine: interval, pending, slowdown, expiry, cancellation; фикстуры учётки |
-| Content contract | 59 проверок прошли | Production LRC/TEXT/cover/signature/client, фикстуры сети |
+| Diagnostics contract | 56 проверок прошли | Ограниченный собственный NSException-отчёт, очистка и безопасное чтение |
+| Content contract | 93 проверки прошли | Production LRC/TEXT/cover/signature/client, фикстуры сети |
 | Catalog contract | 47 проверок прошли | Production album/artist/playlist/wave normalization |
-| Queue contract | 4799 проверок прошли | Production repeat/shuffle, включая 100 повторных циклов |
+| Queue contract | 4811 проверок прошли | Production repeat/shuffle, включая 100 повторных циклов |
 | Download contract | 44 проверки прошли | Production downloader, настоящий временный filesystem |
 | Audio coordinator | 24 проверки прошли | Production notifications/remote routing и владение owner |
 | Library index | 49 проверок прошли | Production index/filter на настоящих файлах и symlink |
-| Proxy integration | 154 проверки прошли | Production loopback server с TCP, фикстура HTTPS upstream |
-| Transport integration | 53 проверки прошли | Production mbedTLS/HTTP с настоящим локальным TLS-сервером |
+| Proxy integration | 172 проверки прошли | Production loopback server с TCP, фикстура HTTPS upstream |
+| Transport integration | 80 проверок прошли | Production mbedTLS/HTTP с настоящим локальным TLS-сервером |
 | Profile collector (отдельный дополнительный прогон) | 8 тестов прошли | FakeQMP: bounded pull, getrange, старые отчёты и сохранение ошибок; гостевая iOS не используется |
 
 Количество проверок не является процентом покрытия: несколько тысяч queue
@@ -33,14 +34,11 @@ assertions относятся к повторению shuffle. Неподдер�
 
 ## Статический анализ
 
-Все 18 актуальных Objective-C файлов английского 0.2.1 проверены Clang analyzer
-против настоящих SDK6.1 headers без диагностик; SHA256 совпадают с текущими
-исходниками.
-Первый bounded-прогон дал таймаут на `LMContentClient`; отдельная повторная
-проверка с большим лимитом завершилась успешно. История не скрыта:
-`build/analyzer/verified-report.json` содержит объединённый результат и prior attempts.
-Текущий 0.2.1 успешно собран для ARMv7; подпись и entitlement readback проверены.
-Ветка `LM_ENABLE_LOCAL_LIBRARY=1` отдельно прошла ARMv7/SDK6.1 syntax check.
+Все **21 актуальный Objective-C файл** 0.2.3 прошли Clang analyzer против
+SDK6.1 без диагностик. SHA256 соответствуют исходникам итоговой сборки.
+Результат: `build/analyzer/verified-report.json`; предыдущий отчёт сохранён.
+ARMv7-сборка, CodeDirectory SHA1/SHA256 (177 страниц), собственные Keychain
+entitlements и их readback проверены. UIKit-компиляция завершилась с `-Werror`.
 
 Воспроизведение для этой x86_64 VM: `python3 tools/analyze.py --timeout 240`.
 Таймаут или изменение исходников во время проверки явно означают NOT PASS.
@@ -70,10 +68,10 @@ assertions относятся к повторению shuffle. Неподдер�
 
 ## Следующий уровень
 
-Реальная iOS6 среда нужна для UIKit, AVPlayer, системного Keychain, фона,
-аудиопрерываний и давления памяти. Готовится отдельный qemu-ios/LightTouch
-эмулятор; состояние запуска фиксируется в `EMULATOR.md` отдельно от локальных
-тестов. Телефон не изменялся.
+Реальный iPhone нужен для новых UIKit-функций, AVPlayer, фона,
+аудиопрерываний и давления памяти. **Работа над эмулятором отменена пользователем**;
+состояние и частичные результаты сохранены в `EMULATOR.md`. Эмуляторные замеры
+ресурсов и полный запуск UI не завершены. Проверка телефона идёт по обратной связи.
 
 ## Проверка пользователем и исправление 0.2.1
 
@@ -86,8 +84,7 @@ assertions относятся к повторению shuffle. Неподдер�
 keychain-access-groups с обязательной проверкой ldid readback. Три теста
 подписи прошли; 30 контрактов Credentials после добавления OSStatus прошли.
 Меню получают обработчик тапа снаружи; клавиатура закрывается по тапу вне
-поиска, прокрутке и другим действиям UI. Нового подтверждения Keychain/жестов
-на iOS пока нет.
+поиска, прокрутке и другим действиям UI. Позднее пользователь подтвердил успешный вход и закрытие клавиатуры свайпом.
 
 Итоговый IPA 0.2.1: `build/releases/LocalMusic-0.2.1.ipa`, SHA256
 `17e5e4ba1aad052a149723145ff24cea99c91f1d19ae00c89cb09df3f7d5b6a0`.
@@ -112,4 +109,22 @@ Audio24/Library49/Proxy154/TLS53, все без ошибок.
 IPA: `build/releases/LocalMusic-0.2.2.ipa`, SHA256
 `9f6daf0b047b1106fd8bc25d0b9edafd7b195f0218dde3cb60b66b04f9c96084`.
 Сборка ARMv7, CodeDirectory SHA1/SHA256, entitlement readback и соответствие
-исходникам проверены. Подтверждение воспроизведения на телефоне ожидается.
+исходникам проверены. Пользователь подтвердил: музыка воспроизводится на iPhone 3GS.
+
+## Итоговая сборка 0.2.3
+
+`build/releases/LocalMusic-0.2.3.ipa`, 733003 байта, версия 0.2.3 / build 5.
+SHA256: `fff647276000876936595d51ebba7bf439cda71d850a59b32cf7cd60f8a3dd4a`.
+Архивный executable совпадает с проверенным бинарником; source hashes manifest
+соответствуют App/third_party. Обычная сборка без profile и local-library.
+Итоговый локальный прогон: `build/release-0.2.3-tests.log`, все suite PASS.
+
+Проверены отмена составного stream-запроса, остановка активного TLS-сокета,
+выделенная полоса подготовки при занятых обычных workers, отмена proxy refresh,
+Like/Unlike и валидация revision, нормализация Liked Albums, Prev и отсутствие lyrics.
+Протоколы: `REQUEST_CANCELLATION.md`, `LIKES_PROTOCOL.md`, `DIAGNOSTICS.md`.
+
+Новые UIKit-кнопки, landscape и реальная мутация лайков ожидают проверки на
+телефоне. Причина вылета поиска `lil peep` не установлена; NSException-диагностика
+не ловит Jetsam или native signals. Клавиатура не менялась. Полный паритет,
+ресурсные замеры и автоматическое тестирование UIKit не заявляются.
