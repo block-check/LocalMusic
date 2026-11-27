@@ -1,0 +1,7 @@
+Mbed TLS 3.6.8
+Copyright The Mbed TLS Contributors
+Licensed under Apache License 2.0 (selected from the upstream dual-license).
+Source: https://github.com/Mbed-TLS/mbedtls/releases/tag/mbedtls-3.6.8
+The original LICENSE file is provided in mbedtls-LICENSE.
+The application statically links upstream library sources without modifying them.
+An independent iOS 6 monotonic-time adapter is provided separately in tools/mbedtls_ios6_time.c.

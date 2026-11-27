@@ -1,5 +1,6 @@
 #import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
+@class LMPlaybackQueue;
 
 @interface LPLibraryController : UITableViewController <UISearchBarDelegate, AVAudioPlayerDelegate> {
     NSArray *_tracks;
@@ -11,5 +12,6 @@
     UISearchBar *_searchBar;
     UILabel *_statusLabel;
     UIBarButtonItem *_playButton;
+    LMPlaybackQueue *_queueModel;
 }
 @end

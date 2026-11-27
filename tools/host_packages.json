@@ -1,0 +1,86 @@
+[
+  {
+    "package": "binutils-x86-64-linux-gnu",
+    "version": "2.42-4ubuntu2.11",
+    "file": "binutils-x86-64-linux-gnu_2.42-4ubuntu2.11_amd64.deb",
+    "sha256": "693b6f0278e4627105579535c3ecb6d2594d7b89c25cd2946d499c575a319acb"
+  },
+  {
+    "package": "gnustep-base-common",
+    "version": "1.29.0-7ubuntu4",
+    "file": "gnustep-base-common_1.29.0-7ubuntu4_all.deb",
+    "sha256": "feac1233ca453b649cf37d6f63d29e8f5bcc3d9f863d7bf785f4604e781746c4"
+  },
+  {
+    "package": "libbinutils",
+    "version": "2.42-4ubuntu2.11",
+    "file": "libbinutils_2.42-4ubuntu2.11_amd64.deb",
+    "sha256": "db89b9cbe748872d98619c7b24adcf5c4ec2ea71f10e4695c2d0ffef7c52412b"
+  },
+  {
+    "package": "libblocksruntime-dev",
+    "version": "0.4.1-1.1build1",
+    "file": "libblocksruntime-dev_0.4.1-1.1build1_amd64.deb",
+    "sha256": "487088c7e001777d4eb35b8c900836fcc2f5fe00cb68f33b3fc46626b4bc5e31"
+  },
+  {
+    "package": "libblocksruntime0",
+    "version": "0.4.1-1.1build1",
+    "file": "libblocksruntime0_0.4.1-1.1build1_amd64.deb",
+    "sha256": "099d4793be77a8e23dd9947d3e85b0ece2bf275546d690129b7f8427d8361791"
+  },
+  {
+    "package": "libctf-nobfd0",
+    "version": "2.42-4ubuntu2.11",
+    "file": "libctf-nobfd0_2.42-4ubuntu2.11_amd64.deb",
+    "sha256": "989d5582b6aa676c0294e57f5ce2eb5fec5b015af9c487596ba67227deda49ac"
+  },
+  {
+    "package": "libctf0",
+    "version": "2.42-4ubuntu2.11",
+    "file": "libctf0_2.42-4ubuntu2.11_amd64.deb",
+    "sha256": "d2b4a3a616f6e2ab84746c3d4cae97a01155121337a830807594f515fccffc70"
+  },
+  {
+    "package": "libgc1",
+    "version": "1:8.2.6-1build1",
+    "file": "libgc1_1%3a8.2.6-1build1_amd64.deb",
+    "sha256": "67d4d83f1c7f3bc240d44f4d9133e08d0da3e5069e50e6dd15ea998af7bccd06"
+  },
+  {
+    "package": "libgcc-13-dev",
+    "version": "13.3.0-6ubuntu2~24.04.1",
+    "file": "libgcc-13-dev_13.3.0-6ubuntu2~24.04.1_amd64.deb",
+    "sha256": "cd689db2691edaa10f37329307292796bb599e722e0505c79e14caaa1fe9a93a"
+  },
+  {
+    "package": "libgnustep-base-dev",
+    "version": "1.29.0-7ubuntu4",
+    "file": "libgnustep-base-dev_1.29.0-7ubuntu4_amd64.deb",
+    "sha256": "63bbd1c00d7900720df003dfc42ad9d1a5849c0939f0224874353d9061e1ae0f"
+  },
+  {
+    "package": "libgnustep-base1.29",
+    "version": "1.29.0-7ubuntu4",
+    "file": "libgnustep-base1.29_1.29.0-7ubuntu4_amd64.deb",
+    "sha256": "fa404a22f8f333025701f2d9a1231fa5dc77dac377012d1a0063ccf242dd9a32"
+  },
+  {
+    "package": "libobjc-13-dev",
+    "version": "13.3.0-6ubuntu2~24.04.1",
+    "file": "libobjc-13-dev_13.3.0-6ubuntu2~24.04.1_amd64.deb",
+    "sha256": "6757dc7e223f69c6c41f9aba133f0b54fe4babc8f38a9e1a51d9b03a9a28e8a6"
+  },
+  {
+    "package": "libobjc4",
+    "version": "14.2.0-4ubuntu2~24.04.1",
+    "file": "libobjc4_14.2.0-4ubuntu2~24.04.1_amd64.deb",
+    "sha256": "0c24f15d962c751bcca42450c418c33337b65f5f56c1bf46f69d9bf8d3a31cbe"
+  },
+  {
+    "package": "libsframe1",
+    "version": "2.42-4ubuntu2.11",
+    "file": "libsframe1_2.42-4ubuntu2.11_amd64.deb",
+    "sha256": "e0bde78ba820853f76a9a7a8748ba8442f35b7d777a6a37c1bf29cbf203fefc0"
+  }
+]

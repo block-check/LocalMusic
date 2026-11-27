@@ -1,17 +1,32 @@
 #import "LPLibraryController.h"
+#import "LMPlaybackQueue.h"
+#import "LMAudioCoordinator.h"
+#import "LMLibraryIndex.h"
 
 @implementation LPLibraryController
+- (BOOL)canBecomeFirstResponder { return YES; }
+- (void)viewDidAppear:(BOOL)animated { [super viewDidAppear:animated]; [self becomeFirstResponder]; }
+- (void)remoteControlReceivedWithEvent:(UIEvent *)event { [[LMAudioCoordinator sharedCoordinator] handleRemoteSubtype:(NSInteger)event.subtype]; }
+- (void)handleRemoteSubtype:(NSInteger)subtype {
+    if (subtype == UIEventSubtypeRemoteControlNextTrack) [self nextTrack];
+    else if (subtype == UIEventSubtypeRemoteControlPreviousTrack) [self previousTrack];
+    else if (subtype == UIEventSubtypeRemoteControlPause) { [_player pause]; [self updateStatus]; }
+    else if (subtype == UIEventSubtypeRemoteControlPlay && ![_player isPlaying]) [self togglePlayback];
+    else if (subtype == UIEventSubtypeRemoteControlTogglePlayPause) [self togglePlayback];
+}
 
 - (id)initWithStyle:(UITableViewStyle)style {
     if ((self = [super initWithStyle:style])) {
         _currentIndex = -1;
-        _documents = [[NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) objectAtIndex:0] copy];
+        _documents = [[[NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) objectAtIndex:0] stringByResolvingSymlinksInPath] copy];
         _tracks = [[NSArray alloc] init];
         _visibleTracks = [[NSArray alloc] init];
         _query = [@"" copy];
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(applicationBecameActive:) name:UIApplicationDidBecomeActiveNotification object:nil];
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(audioInterrupted:) name:AVAudioSessionInterruptionNotification object:nil];
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(audioRouteChanged:) name:AVAudioSessionRouteChangeNotification object:nil];
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(otherPlayback:) name:@"LMOnlineWillPlay" object:nil];
+        [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(queueOptionsChanged:) name:@"LMQueueOptionsChanged" object:nil];
     }
     return self;
 }
@@ -49,6 +64,13 @@
 
 - (void)applicationBecameActive:(NSNotification *)notification { [self reloadLibrary]; }
 
+- (void)otherPlayback:(NSNotification *)notification { [_player pause]; [self updateStatus]; }
+- (void)queueOptionsChanged:(NSNotification *)notification {
+    NSUserDefaults *settings = [NSUserDefaults standardUserDefaults];
+    _queueModel.shuffled = [settings boolForKey:@"shuffle"];
+    _queueModel.repeatMode = (LMRepeatMode)[settings integerForKey:@"repeatMode"];
+}
+
 - (void)updateStatus {
     _playButton.title = [_player isPlaying] ? @"Пауза" : @"Играть";
     if (_player && _currentIndex >= 0 && (NSUInteger)_currentIndex < [_tracks count]) {
@@ -62,15 +84,8 @@
 }
 
 - (void)applyFilter {
-    NSMutableArray *matches = [NSMutableArray array];
-    for (NSString *path in _tracks) {
-        NSString *relative = [path substringFromIndex:[_documents length] + 1];
-        if ([_query length] == 0 || [relative rangeOfString:_query options:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch].location != NSNotFound) {
-            [matches addObject:path];
-        }
-    }
     [_visibleTracks release];
-    _visibleTracks = [matches copy];
+    _visibleTracks = [[LMLibraryIndex filterFiles:_tracks query:_query directory:_documents] copy];
     [self.tableView reloadData];
 }
 
@@ -84,25 +99,9 @@
         [current release];
         return;
     }
-    NSSet *extensions = [NSSet setWithObjects:@"mp3", @"m4a", @"aac", @"wav", @"aif", @"aiff", @"caf", nil];
-    NSMutableArray *found = [NSMutableArray array];
-    NSDirectoryEnumerator *enumerator = [manager enumeratorAtPath:_documents];
-    NSString *relative;
-    while ((relative = [enumerator nextObject])) {
-        NSString *path = [_documents stringByAppendingPathComponent:relative];
-        NSDictionary *attributes = [manager attributesOfItemAtPath:path error:NULL];
-        NSString *type = [attributes objectForKey:NSFileType];
-        if ([type isEqualToString:NSFileTypeSymbolicLink]) {
-            [enumerator skipDescendants];
-            continue;
-        }
-        if (![type isEqualToString:NSFileTypeRegular] || ![extensions containsObject:[[relative pathExtension] lowercaseString]]) continue;
-        // Do not follow links outside the app's Documents directory.
-        NSString *resolved = [path stringByResolvingSymlinksInPath];
-        NSString *root = [[_documents stringByResolvingSymlinksInPath] stringByAppendingString:@"/"];
-        if ([resolved hasPrefix:root]) [found addObject:path];
-    }
-    [found sortUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
+    NSArray *found = [LMLibraryIndex audioFilesInDirectory:_documents error:&directoryError];
+    if (!found) { [self showError:[directoryError localizedDescription]]; [current release]; return; }
+    BOOL sameLibrary = [_tracks isEqualToArray:found];
     [_tracks release];
     _tracks = [found copy];
     NSUInteger index = current ? [_tracks indexOfObject:current] : NSNotFound;
@@ -116,6 +115,10 @@
         _currentIndex = (NSInteger)index;
     }
     [current release];
+    if (!sameLibrary || !_queueModel) {
+        [_queueModel release]; _queueModel = [[LMPlaybackQueue alloc] initWithTracks:_tracks startIndex:_currentIndex];
+    }
+    [self queueOptionsChanged:nil];
     [self applyFilter];
     [self updateStatus];
 }
@@ -141,6 +144,8 @@
     _player = candidate;
     _player.delegate = self;
     _currentIndex = index;
+    [_queueModel selectIndex:index];
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"LMLocalWillPlay" object:self];
     if (![_player play]) [self showError:@"Аудиосистема отказала в запуске воспроизведения."];
     [self updateStatus];
 }
@@ -150,6 +155,7 @@
         [_player pause];
     } else if (_player) {
         NSError *error = nil;
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"LMLocalWillPlay" object:self];
         if (![[AVAudioSession sharedInstance] setActive:YES error:&error] || ![_player play]) {
             [self showError:error ? [error localizedDescription] : @"Не удалось продолжить воспроизведение."];
         }
@@ -162,19 +168,22 @@
 - (void)previousTrack {
     if (_player.currentTime > 3.0) {
         _player.currentTime = 0;
-    } else if (_currentIndex > 0) {
-        [self playIndex:_currentIndex - 1];
+    } else {
+        NSInteger index = [_queueModel previousIndex];
+        if (_queueModel && index >= 0) [self playIndex:index];
     }
 }
 
 - (void)nextTrack {
     if (_currentIndex < 0) { [self togglePlayback]; return; }
-    if ((NSUInteger)(_currentIndex + 1) < [_tracks count]) [self playIndex:_currentIndex + 1];
+    NSInteger index = [_queueModel nextIndexAutomatically:NO];
+    if (_queueModel && index >= 0) [self playIndex:index];
 }
 
 - (void)audioPlayerDidFinishPlaying:(AVAudioPlayer *)player successfully:(BOOL)flag {
     if (!flag) { [self showError:@"Не удалось декодировать аудиофайл."]; [self updateStatus]; return; }
-    if ((NSUInteger)(_currentIndex + 1) < [_tracks count]) [self nextTrack];
+    NSInteger index = [_queueModel nextIndexAutomatically:YES];
+    if (_queueModel && index >= 0) [self playIndex:index];
     else { _player.currentTime = 0; [self updateStatus]; }
 }
 
@@ -185,12 +194,14 @@
 }
 
 - (void)audioInterrupted:(NSNotification *)notification {
+    if (![NSThread isMainThread]) { [self performSelectorOnMainThread:@selector(audioInterrupted:) withObject:notification waitUntilDone:NO]; return; }
     if ([[[notification userInfo] objectForKey:AVAudioSessionInterruptionTypeKey] unsignedIntegerValue] == AVAudioSessionInterruptionTypeBegan) [_player pause];
     // Resume only on explicit user action after calls and other interruptions.
     [self updateStatus];
 }
 
 - (void)audioRouteChanged:(NSNotification *)notification {
+    if (![NSThread isMainThread]) { [self performSelectorOnMainThread:@selector(audioRouteChanged:) withObject:notification waitUntilDone:NO]; return; }
     if ([[[notification userInfo] objectForKey:AVAudioSessionRouteChangeReasonKey] unsignedIntegerValue] == AVAudioSessionRouteChangeReasonOldDeviceUnavailable) {
         [_player pause];
         [self updateStatus];
@@ -242,6 +253,7 @@
     [_visibleTracks release];
     [_documents release];
     [_query release];
+    [_queueModel release];
     [super dealloc];
 }
 @end

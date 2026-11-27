@@ -1,0 +1,307 @@
+#import <Foundation/Foundation.h>
+#import "LMStreamProxy.h"
+#import "LMAPIClient.h"
+#import "LMHTTPTransport.h"
+#include "LMTransportRules.h"
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <unistd.h>
+#include <errno.h>
+#include <signal.h>
+#include <Block.h>
+#include <execinfo.h>
+
+static NSObject *lock;
+static NSString *mode;
+static NSMutableArray *requests;
+static int dataCallbacks, cancellationObserved, failures, checks;
+static NSString *refreshMode;
+static int refreshCalls, refreshCompletions;
+static void CrashTrace(int number) { void *frames[64]; int count = backtrace(frames, 64); backtrace_symbols_fd(frames, count, STDERR_FILENO); _exit(128 + number); }
+#define CHECK(x, message) do { ++checks; if (!(x)) { ++failures; fprintf(stderr, "FAIL: %s\n", message); } } while (0)
+
+/* External HTTPS is the only transport effect replaced. The actual production
+ * LMStreamProxy .m, sockets, NSOperationQueue, header parser, validation and
+ * chunk relay execute in this process. Blocks run synchronously and are never
+ * copied by this fixture (GNU runtime block ownership differs from Apple). */
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wincomplete-implementation"
+@interface LMRefreshFixture : NSObject {
+    LMAPICompletion _callback;
+    NSString *_fixtureMode;
+}
+- (id)initWithCompletion:(LMAPICompletion)callback mode:(NSString *)fixtureMode;
+- (void)deliver;
+@end
+@implementation LMRefreshFixture
+- (id)initWithCompletion:(LMAPICompletion)callback mode:(NSString *)fixtureMode {
+    if ((self = [super init])) { _callback = Block_copy(callback); _fixtureMode = [fixtureMode copy]; }
+    return self;
+}
+- (void)deliver {
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    usleep([_fixtureMode isEqualToString:@"slow"] ? 1000000 : 250000);
+    if ([_fixtureMode isEqualToString:@"failure"]) _callback(nil, [NSError errorWithDomain:@"Fixture" code:1 userInfo:nil]);
+    else _callback([NSURL URLWithString:[_fixtureMode isEqualToString:@"hostile"] ? @"https://untrusted.example.org/file.mp3" : @"https://test.storage.yandex.net/fresh.mp3"], nil);
+    @synchronized(lock) { ++refreshCompletions; }
+    [pool drain];
+}
+- (void)dealloc { Block_release(_callback); [_fixtureMode release]; [super dealloc]; }
+@end
+@implementation LMAPIClient
++ (LMAPIClient *)sharedClient { static LMAPIClient *client; @synchronized(self) { if (!client) client = [[self alloc] init]; } return client; }
+- (void)streamURLForTrackID:(NSString *)trackID completion:(LMAPICompletion)completion {
+    NSString *fixtureMode;
+    @synchronized(lock) { ++refreshCalls; fixtureMode = [[refreshMode copy] autorelease]; }
+    CHECK([trackID isEqualToString:@"fixture-track"], "refresh requests only the proxy's track ID");
+    LMRefreshFixture *fixture = [[[LMRefreshFixture alloc] initWithCompletion:completion mode:fixtureMode] autorelease];
+    [NSThread detachNewThreadSelector:@selector(deliver) toTarget:fixture withObject:nil];
+}
++ (BOOL)isAllowedMediaURL:(NSURL *)url {
+    return [[url scheme] isEqualToString:@"https"] && ![url user] && ![url password] &&
+        (![url port] || [[url port] integerValue] == 443) && LMTransportMediaHostAllowed([[url host] UTF8String]);
+}
+@end
+
+@implementation LMHTTPTransport
++ (BOOL)streamRequest:(NSURLRequest *)request response:(BOOL (^)(NSHTTPURLResponse *))response data:(BOOL (^)(NSData *))data cancelled:(BOOL (^)(void))cancelled error:(NSError **)error {
+    NSString *fixture;
+    @synchronized(lock) { fixture = [[mode copy] autorelease]; [requests addObject:[[request copy] autorelease]]; }
+    NSMutableDictionary *headers = [NSMutableDictionary dictionaryWithObjectsAndKeys:@"audio/mpeg", @"Content-Type", @"10", @"Content-Length", @"bytes", @"Accept-Ranges", nil];
+    NSInteger status = 200;
+    NSString *body = @"HELLOWORLD";
+    NSString *range = [request valueForHTTPHeaderField:@"Range"];
+    if ([range isEqualToString:@"bytes=0-1"]) { status = 206; body = @"HE"; [headers setObject:@"bytes 0-1/10" forKey:@"Content-Range"]; }
+    else if ([range isEqualToString:@"bytes=5-9"]) { status = 206; body = @"WORLD"; [headers setObject:@"bytes 5-9/10" forKey:@"Content-Range"]; }
+    else if ([range isEqualToString:@"bytes=-3"]) { status = 206; body = @"RLD"; [headers setObject:@"bytes 7-9/10" forKey:@"Content-Range"]; }
+    [headers setObject:[NSString stringWithFormat:@"%lu", (unsigned long)[body length]] forKey:@"Content-Length"];
+    if ([fixture isEqualToString:@"badmime"]) [headers setObject:@"text/html" forKey:@"Content-Type"];
+    if ([fixture isEqualToString:@"badlength"]) { status = 206; [headers setObject:@"bytes 0-9/10" forKey:@"Content-Range"]; [headers setObject:@"2" forKey:@"Content-Length"]; }
+    if ([fixture isEqualToString:@"416"]) { status = 416; [headers setObject:@"bytes */10" forKey:@"Content-Range"]; }
+    NSHTTPURLResponse *reply = [[[NSHTTPURLResponse alloc] initWithURL:request.URL statusCode:status HTTPVersion:@"HTTP/1.1" headerFields:headers] autorelease];
+    if (!response(reply)) return NO;
+    if ([fixture isEqualToString:@"progressive"] || [fixture isEqualToString:@"slow"]) {
+        if (!data([@"HELLO" dataUsingEncoding:NSASCIIStringEncoding])) return NO;
+        @synchronized(lock) { ++dataCallbacks; }
+        for (int i = 0; i < 18; ++i) {
+            usleep(50000);
+            if (cancelled()) { @synchronized(lock) { ++cancellationObserved; } return NO; }
+        }
+        if (!data([@"WORLD" dataUsingEncoding:NSASCIIStringEncoding])) return NO;
+        @synchronized(lock) { ++dataCallbacks; }
+    } else {
+        if (!data([body dataUsingEncoding:NSASCIIStringEncoding])) return NO;
+        @synchronized(lock) { ++dataCallbacks; }
+    }
+    return YES;
+}
+@end
+#pragma clang diagnostic pop
+
+static double Now(void) { struct timeval time; gettimeofday(&time, NULL); return time.tv_sec + time.tv_usec / 1000000.0; }
+static void Mode(NSString *value) { @synchronized(lock) { mode = value; [requests removeAllObjects]; dataCallbacks = cancellationObserved = 0; } }
+static LMStreamProxy *Proxy(void) {
+    NSError *error = nil;
+    LMStreamProxy *proxy = [[LMStreamProxy alloc] initWithURL:[NSURL URLWithString:@"https://test.storage.yandex.net/test.mp3"] error:&error];
+    CHECK(proxy && !error, "proxy starts with approved upstream");
+    CHECK([[proxy.localURL host] isEqualToString:@"127.0.0.1"] && [proxy.localURL port], "endpoint binds IPv4 loopback ephemeral port");
+    CHECK([[proxy.localURL path] length] >= 60, "endpoint contains cryptographic capability path");
+    return proxy;
+}
+static int Connect(LMStreamProxy *proxy) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in peer; memset(&peer, 0, sizeof(peer)); peer.sin_family = AF_INET;
+    peer.sin_addr.s_addr = htonl(INADDR_LOOPBACK); peer.sin_port = htons([[proxy.localURL port] unsignedShortValue]);
+    struct timeval timeout = {3, 0}; setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+    if (connect(fd, (struct sockaddr *)&peer, sizeof(peer))) { close(fd); return -1; }
+    return fd;
+}
+static BOOL Send(int fd, NSString *text) {
+    NSData *data = [text dataUsingEncoding:NSASCIIStringEncoding]; const char *bytes = data.bytes; NSUInteger sent = 0;
+    while (sent < data.length) {
+        ssize_t count = send(fd, bytes + sent, data.length - sent, MSG_NOSIGNAL);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) return NO; sent += count;
+    }
+    return YES;
+}
+static NSString *Read(int fd) {
+    NSMutableData *data = [NSMutableData data]; char block[1024]; ssize_t count;
+    while ((count = recv(fd, block, sizeof(block), 0)) > 0) {
+        [data appendBytes:block length:count]; if (data.length > 65536) break;
+    }
+    return [[[NSString alloc] initWithData:data encoding:NSASCIIStringEncoding] autorelease];
+}
+static NSString *Request(LMStreamProxy *proxy, NSString *method, NSString *extra) {
+    return [NSString stringWithFormat:@"%@ %@ HTTP/1.1\r\nHost: 127.0.0.1:%@\r\n%@\r\n", method, proxy.localURL.path, proxy.localURL.port, extra ?: @""];
+}
+static NSString *Exchange(LMStreamProxy *proxy, NSString *request) {
+    int fd = Connect(proxy); CHECK(fd >= 0, "local TCP client connects");
+    CHECK(Send(fd, request), "local client sends request"); NSString *response = Read(fd); close(fd); return response;
+}
+static BOOL Contains(NSString *text, NSString *part) { return text && [text rangeOfString:part].location != NSNotFound; }
+static void Finish(LMStreamProxy *proxy) { [proxy stop]; [proxy release]; usleep(50000); }
+
+static void TestProgressive(void) {
+    Mode(@"progressive"); LMStreamProxy *proxy = Proxy(); int fd = Connect(proxy);
+    double begin = Now(); CHECK(Send(fd, Request(proxy, @"GET", nil)), "progressive GET sent");
+    NSMutableData *received = [NSMutableData data]; char block[1024];
+    while (YES) {
+        ssize_t count = recv(fd, block, sizeof(block), 0); if (count <= 0) break;
+        [received appendBytes:block length:count];
+        NSString *partial = [[[NSString alloc] initWithData:received encoding:NSASCIIStringEncoding] autorelease];
+        if (Contains(partial, @"HELLO")) break;
+    }
+    NSString *first = [[[NSString alloc] initWithData:received encoding:NSASCIIStringEncoding] autorelease];
+    CHECK(Contains(first, @"200 OK") && Contains(first, @"HELLO") && !Contains(first, @"WORLD"), "first audio bytes delivered before final upstream chunk");
+    CHECK(Now() - begin < 0.75, "first chunk delivered before 900ms delayed final chunk");
+    NSString *tail = Read(fd); CHECK(Contains(tail, @"WORLD"), "remaining chunk forwarded after delay");
+    close(fd); Finish(proxy);
+}
+
+static void TestRangesAndHead(void) {
+    Mode(@"normal"); LMStreamProxy *proxy = Proxy();
+    NSArray *ranges = [NSArray arrayWithObjects:@"bytes=0-1", @"bytes=5-9", @"bytes=-3", nil];
+    NSArray *bodies = [NSArray arrayWithObjects:@"HE", @"WORLD", @"RLD", nil];
+    for (NSUInteger i = 0; i < ranges.count; ++i) {
+        NSString *reply = Exchange(proxy, Request(proxy, @"GET", [NSString stringWithFormat:@"Range: %@\r\nAuthorization: OAuth injected\r\nCookie: injected\r\n", [ranges objectAtIndex:i]]));
+        CHECK(Contains(reply, @"206 Partial Content"), "range response status forwarded");
+        CHECK([reply hasSuffix:[bodies objectAtIndex:i]], "correct seek/suffix bytes relayed");
+        @synchronized(lock) {
+            NSURLRequest *upstream = [requests lastObject];
+            CHECK([[upstream valueForHTTPHeaderField:@"Range"] isEqual:[ranges objectAtIndex:i]], "exact validated Range forwarded upstream");
+            CHECK(![upstream valueForHTTPHeaderField:@"Authorization"] && ![upstream valueForHTTPHeaderField:@"Cookie"], "local auth/cookie never forwarded");
+        }
+    }
+    int before; @synchronized(lock) { before = dataCallbacks; }
+    NSString *head = Exchange(proxy, Request(proxy, @"HEAD", nil));
+    CHECK(Contains(head, @"200 OK") && [head hasSuffix:@"\r\n\r\n"] && !Contains(head, @"HELLO"), "HEAD sends headers without body");
+    @synchronized(lock) { CHECK(before == dataCallbacks, "HEAD stops upstream before body callback"); }
+    Mode(@"416"); NSString *unsatisfied = Exchange(proxy, Request(proxy, @"GET", @"Range: bytes=999-\r\n"));
+    CHECK(Contains(unsatisfied, @"416 Range Not Satisfiable") && Contains(unsatisfied, @"Content-Range: bytes */10"), "416 and safe unsatisfied content range forwarded");
+    Mode(@"badmime"); CHECK(Contains(Exchange(proxy, Request(proxy, @"GET", nil)), @"502"), "non-audio upstream rejected");
+    Mode(@"badlength"); CHECK(Contains(Exchange(proxy, Request(proxy, @"GET", @"Range: bytes=0-1\r\n")), @"502"), "inconsistent partial length rejected");
+    Finish(proxy);
+}
+
+static void TestLocalRejections(void) {
+    Mode(@"normal"); LMStreamProxy *proxy = Proxy();
+    NSArray *bad = [NSArray arrayWithObjects:
+        [NSString stringWithFormat:@"GET /stream/wrong.mp3 HTTP/1.1\r\nHost: 127.0.0.1:%@\r\n\r\n", proxy.localURL.port],
+        [NSString stringWithFormat:@"GET %@ HTTP/1.1\r\nHost: evil.test\r\n\r\n", proxy.localURL.path],
+        Request(proxy, @"POST", nil), Request(proxy, @"GET", @"Range: bytes=0-1\r\nRange: bytes=2-3\r\n"),
+        Request(proxy, @"GET", @"Range: bytes=0-1,3-4\r\n"), Request(proxy, @"GET", @"Transfer-Encoding: chunked\r\n"),
+        Request(proxy, @"GET", @"Content-Length: 1\r\n"), [Request(proxy, @"GET", nil) stringByAppendingString:@"smuggled"],
+        [NSString stringWithFormat:@"GET %@ HTTP/1.1\r\n\r\n", proxy.localURL.path],
+        Request(proxy, @"GET", [NSString stringWithFormat:@"Host: 127.0.0.1:%@\r\n", proxy.localURL.port]),
+        [NSString stringWithFormat:@"GET %@ HTTP/1.1%Cextra\r\nHost: 127.0.0.1:%@\r\n\r\n", proxy.localURL.path, (unichar)0, proxy.localURL.port],
+        [NSString stringWithFormat:@"GET %@?wrong HTTP/1.1\r\nHost: 127.0.0.1:%@\r\n\r\n", proxy.localURL.path, proxy.localURL.port], nil];
+    for (NSString *request in bad) CHECK(Contains(Exchange(proxy, request), @"400"), "unsafe local request rejected");
+    @synchronized(lock) { CHECK(requests.count == 0, "rejected requests never contact upstream"); }
+    NSMutableString *large = [NSMutableString stringWithString:Request(proxy, @"GET", nil)];
+    [large setString:[NSString stringWithFormat:@"GET %@ HTTP/1.1\r\nX: ", proxy.localURL.path]];
+    for (NSUInteger i = 0; i < 17000; ++i) [large appendString:@"a"];
+    CHECK(Contains(Exchange(proxy, large), @"431"), "oversized headers rejected");
+    Finish(proxy);
+}
+
+static void TestFragmentedRequestAndOrigins(void) {
+    Mode(@"normal");
+    NSArray *bad = [NSArray arrayWithObjects:@"http://test.storage.yandex.net/a", @"https://storage.yandex.net.evil.test/a",
+        @"https://user:secret@storage.yandex.net/a", @"https://127.0.0.1/a", nil];
+    for (NSString *url in bad) {
+        NSError *error = nil;
+        LMStreamProxy *rejected = [[LMStreamProxy alloc] initWithURL:[NSURL URLWithString:url] error:&error];
+        CHECK(!rejected && error, "proxy rejects unsafe upstream before starting listener"); [rejected release];
+    }
+    LMStreamProxy *proxy = Proxy(), *other = Proxy();
+    CHECK(![proxy.localURL.path isEqual:other.localURL.path], "independent proxy capabilities are distinct");
+    int fd = Connect(proxy);
+    NSString *request = Request(proxy, @"GET", nil);
+    CHECK(Send(fd, [request substringToIndex:request.length - 1]), "fragmented request first part sent");
+    usleep(50000);
+    CHECK(Send(fd, [request substringFromIndex:request.length - 1]), "fragmented final header byte sent");
+    NSString *response = Read(fd); close(fd);
+    CHECK(Contains(response, @"200 OK") && [response hasSuffix:@"HELLOWORLD"], "CRLF boundary split across TCP reads parsed correctly");
+    Finish(other); Finish(proxy);
+}
+
+static void TestConcurrencyAndStop(void) {
+    Mode(@"normal"); LMStreamProxy *proxy = Proxy(); int clients[4];
+    for (int i = 0; i < 4; ++i) { clients[i] = Connect(proxy); CHECK(clients[i] >= 0, "idle client occupies one bounded worker"); usleep(50000); }
+    int fifth = Connect(proxy); CHECK(Contains(Read(fifth), @"503"), "fifth concurrent client rejected"); close(fifth);
+    double start = Now(); [proxy stop];
+    for (int i = 0; i < 4; ++i) { char c; CHECK(recv(clients[i], &c, 1, 0) <= 0, "stop shuts down idle client"); close(clients[i]); }
+    CHECK(Now() - start < 1, "stop is nonblocking and promptly wakes clients"); Finish(proxy);
+    Mode(@"slow"); proxy = Proxy(); int fd = Connect(proxy); Send(fd, Request(proxy, @"GET", nil));
+    char block[1024]; NSMutableData *received = [NSMutableData data];
+    while (YES) {
+        ssize_t count = recv(fd, block, sizeof(block), 0); if (count <= 0) break;
+        [received appendBytes:block length:count];
+        if (Contains([[[NSString alloc] initWithData:received encoding:NSASCIIStringEncoding] autorelease], @"HELLO")) break;
+    }
+    [proxy stop]; CHECK(recv(fd, block, sizeof(block), 0) <= 0, "stop closes active progressive stream"); close(fd);
+    for (int i = 0; i < 30; ++i) { int cancelled; @synchronized(lock) { cancelled = cancellationObserved; } if (cancelled) break; usleep(50000); }
+    @synchronized(lock) { CHECK(cancellationObserved > 0, "stop propagates cancellation to upstream"); }
+    Finish(proxy);
+}
+
+static LMStreamProxy *TrackProxy(NSString *fixtureMode, BOOL old) {
+    Mode(@"normal");
+    @synchronized(lock) { refreshMode = fixtureMode; refreshCalls = refreshCompletions = 0; }
+    NSError *error = nil;
+    LMStreamProxy *proxy = [[LMStreamProxy alloc] initWithTrackID:@"fixture-track" initialURL:[NSURL URLWithString:@"https://test.storage.yandex.net/initial.mp3"] error:&error];
+    CHECK(proxy && !error, "track-aware proxy initializes");
+    if (old) [proxy setValue:[NSDate dateWithTimeIntervalSinceNow:-120] forKey:@"remoteURLDate"];
+    return proxy;
+}
+
+static void TestSignedURLRefresh(void) {
+    LMStreamProxy *proxy = TrackProxy(@"success", NO);
+    CHECK(Contains(Exchange(proxy, Request(proxy, @"GET", nil)), @"200 OK"), "fresh signed URL plays without refresh");
+    @synchronized(lock) { CHECK(refreshCalls == 0, "no unnecessary refresh before expiry"); CHECK([[[requests lastObject] URL].path isEqualToString:@"/initial.mp3"], "initial URL used while fresh"); }
+    Finish(proxy);
+
+    proxy = TrackProxy(@"success", YES);
+    int clients[2];
+    for (int i = 0; i < 2; i++) { clients[i] = Connect(proxy); CHECK(Send(clients[i], Request(proxy, @"GET", @"Range: bytes=0-1\r\n")), "concurrent stale-URL range sent"); }
+    for (int i = 0; i < 2; i++) { CHECK(Contains(Read(clients[i]), @"206 Partial Content"), "new range succeeds after URL refresh"); close(clients[i]); }
+    @synchronized(lock) {
+        CHECK(refreshCalls == 1 && refreshCompletions == 1, "simultaneous range clients coalesce one refresh");
+        CHECK(requests.count == 2, "both ranges contact upstream only after refresh");
+        for (NSURLRequest *request in requests) CHECK([request.URL.path isEqualToString:@"/fresh.mp3"] && ![request valueForHTTPHeaderField:@"Authorization"], "fresh media URL used without OAuth");
+    }
+    CHECK(Contains(Exchange(proxy, Request(proxy, @"GET", nil)), @"200 OK"), "subsequent request reuses refreshed URL");
+    @synchronized(lock) { CHECK(refreshCalls == 1, "recent refreshed URL not refreshed repeatedly"); }
+    Finish(proxy);
+
+    for (NSString *fixtureMode in [NSArray arrayWithObjects:@"failure", @"hostile", nil]) {
+        proxy = TrackProxy(fixtureMode, YES);
+        CHECK(Contains(Exchange(proxy, Request(proxy, @"GET", nil)), @"502"), "failed or hostile refresh produces local502");
+        @synchronized(lock) { CHECK(requests.count == 0, "bad refresh never sends stale URL or hostile upstream request"); }
+        Finish(proxy);
+    }
+    proxy = TrackProxy(@"slow", YES);
+    int fd = Connect(proxy); CHECK(Send(fd, Request(proxy, @"GET", nil)), "refresh-pending request sent");
+    for (int i = 0; i < 30; i++) { int calls; @synchronized(lock) { calls = refreshCalls; } if (calls) break; usleep(10000); }
+    double before = Now(); [proxy stop];
+    char byte; CHECK(recv(fd, &byte, 1, 0) <= 0 && Now() - before < .5, "stop promptly wakes refresh-pending client"); close(fd);
+    usleep(1100000);
+    @synchronized(lock) { CHECK(refreshCompletions == 1 && requests.count == 0, "late refresh completion after stop cannot contact upstream"); }
+    Finish(proxy);
+    NSError *error = nil;
+    LMStreamProxy *invalid = [[LMStreamProxy alloc] initWithTrackID:@"" initialURL:[NSURL URLWithString:@"https://test.storage.yandex.net/x"] error:&error];
+    CHECK(!invalid && error, "empty refresh track ID rejected safely"); [invalid release];
+}
+
+int main(void) {
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init]; signal(SIGPIPE, SIG_IGN); signal(SIGSEGV, CrashTrace);
+    lock = [[NSObject alloc] init]; requests = [[NSMutableArray alloc] init];
+    TestProgressive(); TestRangesAndHead(); TestLocalRejections(); TestFragmentedRequestAndOrigins(); TestConcurrencyAndStop(); TestSignedURLRefresh();
+    printf("Proxy integration: %d checks, %d failures\n", checks, failures);
+    usleep(100000); [requests release]; [lock release]; [pool drain];
+    return failures ? 1 : 0;
+}
