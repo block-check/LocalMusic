@@ -123,6 +123,58 @@ static void TestStreamResolution(void) {
     }
 }
 
+static void TestHexAndJSONMetadata(void) {
+    NSArray *bodies = [NSArray arrayWithObjects:
+        @"<download-info><host>test.storage.yandex.net</host><path>/resource/file.mp3</path><ts>00060b44fb64eb6d</ts><s>abc</s></download-info>",
+        @"{\"host\":\"test.storage.yandex.net\",\"path\":\"/resource/file.mp3\",\"ts\":\"00060b44fb64eb6d\",\"s\":\"abc\"}", nil];
+    for (NSString *body in bodies) {
+        Reset(); Envelope([NSArray arrayWithObject:DownloadInfo(@"https://storage.mds.yandex.net/meta", NO, NO, 128)]); Raw(body);
+        __block NSURL *resolved = nil; __block NSError *failure = nil;
+        [[LMAPIClient sharedClient] streamURLForTrackID:@"123" completion:^(id result, NSError *error) { resolved=result; failure=error; }];
+        CHECK(!failure && [resolved.absoluteString isEqualToString:@"https://test.storage.yandex.net/get-mp3/11863abf5db8d1fe6133f075cc7f29e0/00060b44fb64eb6d/resource/file.mp3"], "XML and flat JSON retain hex timestamp and unchanged signature");
+        CHECK([requests count]==2 && [[requests lastObject] valueForHTTPHeaderField:@"Authorization"]==nil, "JSON/XML metadata never receives OAuth");
+    }
+    NSArray *queryBodies = [NSArray arrayWithObjects:
+        @"<download-info><host>test.storage.yandex.net</host><path>/resource/file.mp3?track-id=123&amp;play=false</path><ts>00060b44fb64eb6d</ts><s>abc</s></download-info>",
+        @"{\"host\":\"test.storage.yandex.net\",\"path\":\"/resource/file.mp3?track-id=123&play=false\",\"ts\":\"00060b44fb64eb6d\",\"s\":\"abc\"}", nil];
+    for (NSString *body in queryBodies) {
+        Reset(); Envelope([NSArray arrayWithObject:DownloadInfo(@"https://test.storage.yandex.net/meta", NO, NO, 128)]); Raw(body);
+        __block NSURL *resolved = nil; __block NSError *failure = nil;
+        [[LMAPIClient sharedClient] streamURLForTrackID:@"123" completion:^(id result, NSError *error) { resolved = result; failure = error; }];
+        CHECK(!failure && [resolved.absoluteString isEqualToString:@"https://test.storage.yandex.net/get-mp3/1991143e93e80390e2b022d9353791fc/00060b44fb64eb6d/resource/file.mp3?track-id=123&play=false"], "raw metadata path including query participates in the signature");
+        CHECK([requests count] == 2 && [[requests lastObject] valueForHTTPHeaderField:@"Authorization"] == nil, "query-bearing metadata does not receive OAuth");
+    }
+    NSArray *keys=[NSArray arrayWithObjects:@"host",@"path",@"ts",@"s",nil];
+    NSArray *badTypes=[NSArray arrayWithObjects:[NSNull null],@123,[NSArray array],[NSDictionary dictionary],@"",nil];
+    for (NSString *key in keys) for (id value in badTypes) {
+        NSMutableDictionary *fields=[NSMutableDictionary dictionaryWithObjectsAndKeys:@"test.storage.yandex.net",@"host",@"/resource/file.mp3",@"path",@"00060b44fb64eb6d",@"ts",@"abc",@"s",nil];
+        [fields setObject:value forKey:key];
+        Reset(); Envelope([NSArray arrayWithObject:DownloadInfo(@"https://test.storage.yandex.net/meta",NO,NO,128)]); JSON(fields);
+        __block BOOL rejected=NO;
+        [[LMAPIClient sharedClient] streamURLForTrackID:@"123" completion:^(id result,NSError *error) { rejected=!result && error.code==9; }];
+        CHECK(rejected,"flat JSON requires nonempty bounded string fields without throwing");
+    }
+    NSArray *badFields=[NSArray arrayWithObjects:
+        [NSArray arrayWithObjects:@"host",@"test.storage.yandex.net.evil.test",nil],
+        [NSArray arrayWithObjects:@"host",@"user@test.storage.yandex.net",nil],
+        [NSArray arrayWithObjects:@"path",@"/file.mp3#fragment",nil],
+        [NSArray arrayWithObjects:@"path",@"/file\\path.mp3",nil],
+        [NSArray arrayWithObjects:@"path",@"/file\r\nInjected: yes",nil],
+        [NSArray arrayWithObjects:@"ts",@"00ab/../host",nil],
+        [NSArray arrayWithObjects:@"ts",@"00ab?x=1",nil],
+        [NSArray arrayWithObjects:@"ts",@"00az",nil],
+        [NSArray arrayWithObjects:@"ts",[@"a" stringByPaddingToLength:65 withString:@"a" startingAtIndex:0],nil],
+        [NSArray arrayWithObjects:@"s",[@"a" stringByPaddingToLength:16385 withString:@"a" startingAtIndex:0],nil],nil];
+    for (NSArray *pair in badFields) {
+        NSMutableDictionary *fields=[NSMutableDictionary dictionaryWithObjectsAndKeys:@"test.storage.yandex.net",@"host",@"/resource/file.mp3",@"path",@"00060b44fb64eb6d",@"ts",@"abc",@"s",nil];
+        [fields setObject:[pair objectAtIndex:1] forKey:[pair objectAtIndex:0]];
+        Reset(); Envelope([NSArray arrayWithObject:DownloadInfo(@"https://test.storage.yandex.net/meta",NO,NO,128)]); JSON(fields);
+        __block BOOL rejected=NO;
+        [[LMAPIClient sharedClient] streamURLForTrackID:@"123" completion:^(id result,NSError *error) { rejected=!result && error!=nil; }];
+        CHECK(rejected,"metadata host/path/timestamp injection and field size limits reject");
+    }
+}
+
 static void TestMalformedVariants(void) {
     NSArray *fields = [NSArray arrayWithObjects:@"preview", @"direct", @"bitrateInKbps", nil];
     NSArray *badTypes = [NSArray arrayWithObjects:[NSNull null], @"128", [NSDictionary dictionary], [NSArray array], nil];
@@ -168,7 +220,7 @@ static void TestCollectionRequests(void) {
 int main(void) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     requests = [[NSMutableArray alloc] init]; fixtures = [[NSMutableArray alloc] init];
-    TestSearch(); TestEnvelopes(); TestMediaOrigins(); TestStreamResolution(); TestMalformedVariants(); TestCollectionRequests();
+    TestSearch(); TestEnvelopes(); TestMediaOrigins(); TestStreamResolution(); TestHexAndJSONMetadata(); TestMalformedVariants(); TestCollectionRequests();
     printf("API contract checks: %d, failures: %d\n", checks, failures);
     [requests release]; [fixtures release]; [pool drain];
     return failures ? 1 : 0;

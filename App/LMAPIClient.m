@@ -72,18 +72,37 @@ static BOOL LMValidURL(NSURL *url, BOOL authenticated) {
 
 @implementation LMDownloadXML
 - (NSURL *)streamURLFromData:(NSData *)data error:(NSError **)error {
-    if ([data length] > 1024 * 1024) { if (error) *error = LMError(9, @"The download response is too large."); return nil; }
+    if (![data isKindOfClass:[NSData class]] || [data length] > 1024 * 1024) {
+        if (error) *error = LMError(9, @"The download response is missing or too large."); return nil;
+    }
     _fields = [[NSMutableDictionary alloc] init];
-    NSXMLParser *parser = [[[NSXMLParser alloc] initWithData:data] autorelease];
-    parser.delegate = self;
-    [parser setShouldResolveExternalEntities:NO];
-    BOOL parsed = [parser parse];
+    /* The CDN supports flat JSON as well as XML. Timestamp is an opaque hex
+     * string: preserve its leading zeroes and case in the signed URL. */
+    id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    BOOL parsed = [json isKindOfClass:[NSDictionary class]];
+    if (parsed) [_fields addEntriesFromDictionary:json];
+    else {
+        NSXMLParser *parser = [[[NSXMLParser alloc] initWithData:data] autorelease];
+        parser.delegate = self;
+        [parser setShouldResolveExternalEntities:NO];
+        parsed = [parser parse];
+    }
+    NSArray *keys = [NSArray arrayWithObjects:@"host", @"path", @"ts", @"s", nil];
+    for (NSString *key in keys) {
+        id field = [_fields objectForKey:key];
+        if (![field isKindOfClass:[NSString class]] || ![field length] || [field length] > 16384) {
+            if (error) *error = LMError(9, [NSString stringWithFormat:@"Invalid audio metadata field: %@.", key]); return nil;
+        }
+    }
     NSString *host = [_fields objectForKey:@"host"], *path = [_fields objectForKey:@"path"];
     NSString *timestamp = [_fields objectForKey:@"ts"], *salt = [_fields objectForKey:@"s"];
-    if (!parsed || _invalid || ![host length] || ![path hasPrefix:@"/"] || ![timestamp length] || ![salt length] ||
+    NSCharacterSet *pathControls = [NSCharacterSet controlCharacterSet];
+    if (!parsed || _invalid || [host length] > 253 || ![path hasPrefix:@"/"] || [timestamp length] > 64 ||
         [host rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-"] invertedSet]].location != NSNotFound ||
-        [timestamp rangeOfCharacterFromSet:[[NSCharacterSet decimalDigitCharacterSet] invertedSet]].location != NSNotFound ||
-        [path rangeOfCharacterFromSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].location != NSNotFound || [path rangeOfString:@"#"].location != NSNotFound) {
+        [timestamp rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefABCDEF"] invertedSet]].location != NSNotFound ||
+        [path rangeOfCharacterFromSet:pathControls].location != NSNotFound ||
+        [path rangeOfCharacterFromSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].location != NSNotFound ||
+        [path rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"#\\"]].location != NSNotFound) {
         if (error) *error = LMError(9, @"Unsupported download response format."); return nil;
     }
     /* Legacy MP3 URL construction independently implemented from the documented

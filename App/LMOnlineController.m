@@ -82,6 +82,7 @@ static NSString *LMText(id value) {
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(publishCurrentTrack:) name:@"LMRequestNowPlaying" object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(queueOptionsChanged:) name:@"LMQueueOptionsChanged" object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(accountAuthorized:) name:@"LMAccountAuthorized" object:nil];
+    if ([[LMCredentials token] length]) [self loadAccountAndLikes:NO];
 }
 - (BOOL)canBecomeFirstResponder { return YES; }
 - (void)viewDidAppear:(BOOL)animated {
@@ -104,6 +105,15 @@ static NSString *LMText(id value) {
 }
 - (void)error:(NSError *)error {
     _message.text = error ? [error localizedDescription] : @"The request could not be completed.";
+}
+- (void)playbackError:(NSError *)error {
+    self.navigationItem.prompt = nil;
+    [self error:error];
+    NSString *message = error ? [NSString stringWithFormat:@"%@\n(%@: %ld)",
+        [error localizedDescription], error.domain, (long)error.code] : @"The audio stream could not be started.";
+    UIAlertView *alert = [[[UIAlertView alloc] initWithTitle:@"Playback Error" message:message
+        delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] autorelease];
+    [alert show];
 }
 - (void)showTracks:(id)tracks {
     [self showItems:tracks kind:@"tracks"];
@@ -190,6 +200,7 @@ static NSString *LMText(id value) {
     [self loadAccountAndLikes:NO];
 }
 - (void)resetAccountState {
+    self.navigationItem.prompt = nil;
     ++_generation;
     [self clearLikedPages];
     ++_playGeneration;
@@ -347,13 +358,14 @@ static NSString *LMText(id value) {
     NSDictionary *track = [_queue objectAtIndex:index];
     NSUInteger generation = ++_playGeneration;
     _message.text = @"Preparing stream…";
+    self.navigationItem.prompt = @"Preparing stream…";
     [[LMAPIClient sharedClient] streamURLForTrackID:LMText([track objectForKey:@"id"]) completion:^(id result, NSError *error) {
         if (generation != _playGeneration) return;
-        if (error) { [self error:error]; return; }
-        if (![result isKindOfClass:[NSURL class]]) { [self error:nil]; return; }
+        if (error) { [self playbackError:error]; return; }
+        if (![result isKindOfClass:[NSURL class]]) { [self playbackError:nil]; return; }
         NSError *proxyError = nil;
         LMStreamProxy *nextProxy = [[LMStreamProxy alloc] initWithTrackID:LMText([track objectForKey:@"id"]) initialURL:result error:&proxyError];
-        if (!nextProxy) { [self error:proxyError]; return; }
+        if (!nextProxy) { [self playbackError:proxyError]; return; }
         [_player pause];
         [_proxy stop]; [_proxy release]; _proxy = nextProxy;
         [self playLocalFile:_proxy.localURL track:track];
@@ -391,13 +403,14 @@ static NSString *LMText(id value) {
 - (void)playLocalFile:(NSURL *)file track:(NSDictionary *)track {
     NSError *audioError = nil;
     AVAudioSession *session = [AVAudioSession sharedInstance];
-    if (![session setCategory:AVAudioSessionCategoryPlayback error:&audioError] || ![session setActive:YES error:&audioError]) { [self error:audioError]; return; }
+    if (![session setCategory:AVAudioSessionCategoryPlayback error:&audioError] || ![session setActive:YES error:&audioError]) { [self playbackError:audioError]; return; }
     [[NSNotificationCenter defaultCenter] postNotificationName:@"LMOnlineWillPlay" object:self];
     if (!_player) _player = [[AVPlayer alloc] init];
     [self stopObservingItem];
     AVPlayerItem *item = [AVPlayerItem playerItemWithURL:file];
     [_player replaceCurrentItemWithPlayerItem:item];
-    [item addObserver:self forKeyPath:@"status" options:NSKeyValueObservingOptionNew context:self];
+    self.navigationItem.prompt = @"Buffering…";
+    [item addObserver:self forKeyPath:@"status" options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionInitial context:self];
     [_currentTrack release]; _currentTrack = [track copy];
     [[NSNotificationCenter defaultCenter] postNotificationName:@"LMNowPlayingChanged" object:track];
     [_player play];
@@ -427,7 +440,8 @@ static NSString *LMText(id value) {
 }
 - (void)playerItemStatusChanged:(AVPlayerItem *)item {
     if (item != _player.currentItem) return;
-    if (item.status == AVPlayerItemStatusFailed) { [_player pause]; _playButton.title = @"Play"; [self error:item.error]; }
+    if (item.status == AVPlayerItemStatusFailed) { [_player pause]; _playButton.title = @"Play"; [self playbackError:item.error]; }
+    else if (item.status == AVPlayerItemStatusReadyToPlay) self.navigationItem.prompt = nil;
 }
 - (void)togglePlay {
     [self dismissKeyboard];
@@ -435,12 +449,12 @@ static NSString *LMText(id value) {
     if (_player.rate > 0) [self pauseOnline];
     else [self resumeOnline];
 }
-- (void)pauseOnline { ++_playGeneration; [_player pause]; _playButton.title = @"Play"; }
+- (void)pauseOnline { ++_playGeneration; self.navigationItem.prompt = nil; [_player pause]; _playButton.title = @"Play"; }
 - (void)resumeOnline {
     if (!_player.currentItem) return;
     ++_playGeneration;
     NSError *error = nil;
-    if (![[AVAudioSession sharedInstance] setActive:YES error:&error]) { [self error:error]; return; }
+    if (![[AVAudioSession sharedInstance] setActive:YES error:&error]) { [self playbackError:error]; return; }
     [[NSNotificationCenter defaultCenter] postNotificationName:@"LMOnlineWillPlay" object:self];
     [_player play]; _playButton.title = @"Pause";
 }
@@ -453,7 +467,7 @@ static NSString *LMText(id value) {
     else if (_waveMode) [self loadWave];
     else _playButton.title = @"Play";
 }
-- (void)otherPlayback:(NSNotification *)notification { ++_playGeneration; [_player pause]; _playButton.title = @"Play"; }
+- (void)otherPlayback:(NSNotification *)notification { ++_playGeneration; self.navigationItem.prompt = nil; [_player pause]; _playButton.title = @"Play"; }
 - (void)interrupted:(NSNotification *)notification {
     if (![NSThread isMainThread]) { [self performSelectorOnMainThread:@selector(interrupted:) withObject:notification waitUntilDone:NO]; return; }
     if ([[[notification userInfo] objectForKey:AVAudioSessionInterruptionTypeKey] unsignedIntegerValue] == AVAudioSessionInterruptionTypeBegan) [self otherPlayback:notification];
