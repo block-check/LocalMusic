@@ -20,6 +20,9 @@ typedef NS_ENUM(NSInteger, LMRepeatMode) {
 @property(nonatomic, assign, getter=isShuffled) BOOL shuffled;
 @property(nonatomic, assign) LMRepeatMode repeatMode;
 - (id)initWithTracks:(NSArray *)tracks startIndex:(NSInteger)index;
+/* Versioned, validated permutation preserves shuffle history and repeat mode. */
+- (NSDictionary *)sessionState;
+- (id)initWithTracks:(NSArray *)tracks sessionState:(NSDictionary *)state;
 - (BOOL)selectIndex:(NSInteger)index;
 - (NSInteger)nextIndexAutomatically:(BOOL)automatic;
 - (NSInteger)previousIndex;

@@ -17,10 +17,11 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 BIN = ROOT / 'toolchain/linux/iphone/bin'
 SUITES = {
-    'api': ('API', ['App/LMAPIClient.m', 'App/LMTransportRules.c', 'tests/host/APIContractTests.m']),
+    'api': ('API', ['App/LMAPIClient.m', 'App/LMDiagnosticReport.m', 'App/LMTransportRules.c', 'tests/host/APIContractTests.m']),
     'content': ('Content', ['App/LMContentClient.m', 'tests/host/ContentContractTests.m']),
-    'catalog': ('Catalog', ['App/LMAPIClient.m', 'App/LMCatalogClient.m', 'App/LMTransportRules.c',
+    'catalog': ('Catalog', ['App/LMAPIClient.m', 'App/LMDiagnosticReport.m', 'App/LMCatalogClient.m', 'App/LMTransportRules.c',
                              'tests/host/CatalogContractTests.m']),
+    'session': ('Session', ['App/LMPlaybackSession.m', 'App/LMPlaybackQueue.m', 'tests/host/SessionContractTests.m']),
     'queue': ('Queue', ['App/LMPlaybackQueue.m', 'tests/host/QueueContractTests.m']),
     'audio': ('Audio', ['App/LMAudioCoordinator.m', 'tests/host/AudioCoordinatorTests.m']),
     'library': ('Library', ['App/LMLibraryIndex.m', 'tests/host/LibraryContractTests.m']),

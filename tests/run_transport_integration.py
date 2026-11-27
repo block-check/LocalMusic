@@ -11,6 +11,7 @@ import os
 import socket
 import ssl
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -21,6 +22,7 @@ BIN = ROOT / 'toolchain/linux/iphone/bin'
 
 
 def build():
+    sys.path.insert(0, str(ROOT / 'tools'))
     spec = importlib.util.spec_from_file_location('host_mbedtls', ROOT / 'tools/build_host_mbedtls.py')
     builder = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(builder)
@@ -31,6 +33,7 @@ def build():
     env['LD_LIBRARY_PATH'] = ':'.join([str(HOST / 'usr/lib/x86_64-linux-gnu'), str(HOST / 'usr/lib')])
     command = [str(BIN / 'clang'), '-target', 'x86_64-linux-gnu', '-g', '-rdynamic', '-fobjc-runtime=gcc', '-fblocks',
                '-fconstant-string-class=NSConstantString', '-fobjc-exceptions', '-fexceptions', '-pthread',
+               *builder.config_flags(),
                '--gcc-toolchain=' + str(HOST / 'usr'),
                '-fuse-ld=' + str(HOST / 'usr/bin/x86_64-linux-gnu-ld.bfd'),
                '-I' + str(ROOT / 'tests/host/include'), '-I' + str(HOST / 'include'),
@@ -72,6 +75,9 @@ class Fixture:
         self.socket.settimeout(.2)
         self.port = self.socket.getsockname()[1]
         self.requests = []
+        self.lane_ready = directory / 'lane-ready'
+        self.lane_lock = threading.Lock()
+        self.lane_count = 0
         self.stop = threading.Event()
         self.thread = threading.Thread(target=self.serve, daemon=True)
         self.thread.start()
@@ -124,7 +130,14 @@ class Fixture:
                     '/bad-status': b'HTTP/2 200 OK\r\nContent-Length: 0\r\n\r\n',
                     '/bad-header': b'HTTP/1.1 200 OK\r\nBad Name: value\r\nContent-Length: 0\r\n\r\n',
                 }
-                if path in ['/users/456/likes/tracks/add-multiple', '/users/456/likes/tracks/remove']:
+                if path == '/search?fixture=oversized-length':
+                    secured.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 1048577\r\n\r\n')
+                elif path == '/search?fixture=oversized-chunk':
+                    secured.sendall(b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n100001\r\n')
+                elif path == '/ordinary-large':
+                    body = b'a' * 1048577
+                    secured.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 1048577\r\n\r\n' + body)
+                elif path in ['/users/456/likes/tracks/add-multiple', '/users/456/likes/tracks/remove']:
                     body = b'{"result":{"revision":12}}'
                     secured.sendall(b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ' + str(len(body)).encode() + b'\r\n\r\n' + body)
                 elif path in ['/device/code', '/token']:
@@ -140,6 +153,11 @@ class Fixture:
                     # Real TLS handshake/headers complete, then hold the next
                     # body byte well beyond the cancellation acceptance bound.
                     secured.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhello')
+                    if path == '/lane-block':
+                        with self.lane_lock:
+                            self.lane_count += 1
+                            if self.lane_count >= 2:
+                                self.lane_ready.write_text('two TLS responses sent headers')
                     self.stop.wait(8)
                     secured.sendall(b'world')
                 elif path == '/progressive':
@@ -176,6 +194,7 @@ def run():
         try:
             env['LMTEST_PORT'] = str(fixture.port)
             env['LMTEST_CA'] = str(directory / 'ca.pem')
+            env['LMTEST_LANE_READY'] = str(fixture.lane_ready)
             def invoke(path, **options):
                 options.setdefault('url', 'https://api.music.yandex.net' + path)
                 result = subprocess.run([str(binary), json.dumps(options)], env=env,
@@ -183,15 +202,27 @@ def run():
                 if result.returncode:
                     raise RuntimeError('Harness failed: ' + result.stderr)
                 return json.loads(result.stdout)
+            before_stress = len(fixture.requests)
+            for cold_start in range(4):
+                report = invoke('/unused', concurrentTLSScenario=True)
+                check(report['successes'] == 16 and report['errors'] == 0, ('cold-start four-worker TLS stress', cold_start, report))
+            check(len(fixture.requests) == before_stress + 64, '64 real TLS requests completed across four fresh crypto initialization processes')
             before_lane = len(fixture.requests)
             report = invoke('/unused', playbackLaneScenario=True)
-            check(report['twoDefaultWorkersOccupied'] and report['blockerHeadersSeen'], ('two default requests occupied real TLS body readers', report))
+            check(report['twoDefaultWorkersOccupied'] and report['blockerHeadersSeen'], ('two default requests occupied real TLS body readers', report, [wire.split(b' ', 2)[1].decode() for wire in fixture.requests[before_lane:]]))
             check(report['playbackSuccess'] and report['playbackElapsed'] < 3.0, ('reserved playback completes before eight-second blockers release', report))
             check(report['ordinaryWaited'] and report['ordinaryRecovered'], ('unmarked request waits for default queue capacity then recovers', report))
             lane_wire = fixture.requests[before_lane:]
             lane_paths = [wire.split(b' ', 2)[1] for wire in lane_wire]
             check(lane_paths[:2] == [b'/lane-block', b'/lane-block'] and lane_paths[2:] == [b'/lane-playback', b'/lane-unmarked'], ('actual TLS request ordering proves reservation', lane_paths))
             check(all(b'LocalMusic.PlaybackPreparation' not in wire for wire in lane_wire), 'private scheduling marker never appears on HTTP wire')
+            for path in ['/search?fixture=oversized-length', '/search?fixture=oversized-chunk']:
+                report = invoke(path, **{'async': True})
+                check(not report['success'] and report['errorCode'] != 0, ('search1MiB wire limit rejects oversized framing before accumulation', path, report))
+            report = invoke('/search?fixture=small', **{'async': True})
+            check(report['success'] and report['bytes'] == 5, ('small search HTTP response accepted', report))
+            report = invoke('/ordinary-large', **{'async': True})
+            check(report['success'] and report['bytes'] == 1048577, ('ordinary API body remains allowed above1MiB', report.get('errorCode')))
             for path in ['/length', '/chunked', '/eof']:
                 report = invoke(path)
                 check(report['success'] and report['bytes'] == 5 and report['status'] == 200, (path, report))

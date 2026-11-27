@@ -20,6 +20,11 @@ class NativeHTTPRulesTests(unittest.TestCase):
     def test_http_framing_auth_origins_and_limits(self):
         self.run_harness('LMTransportRules.c', 'transport_rules.c', 'all assertions passed')
 
+    @unittest.skipUnless(all((BIN / name).is_file() for name in ('clang', 'llvm-link', 'lli')),
+                         'bootstrap toolchain to execute landscape lifecycle rules')
+    def test_landscape_close_during_presentation_and_repeated_sessions(self):
+        self.run_harness('LMLandscapeState.c', 'landscape_state.c', 'landscape lifecycle assertions passed')
+
     def run_harness(self, production, harness, success):
         with tempfile.TemporaryDirectory(prefix='localmusic-rules-') as directory:
             directory = Path(directory)

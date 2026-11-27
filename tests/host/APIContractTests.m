@@ -364,6 +364,44 @@ static void TestLikeAndAlbums(void) {
     CHECK(rejected && ![requests count],"album collection UID cannot inject a path");
 }
 
+static void TestSearchResourceLimits(void) {
+    LMAPIClient *api=[LMAPIClient sharedClient];
+    Reset();
+    NSMutableString *deep=[NSMutableString stringWithString:@"{\"result\":"];
+    for (int i=0;i<64;i++) [deep appendString:@"["];
+    [deep appendString:@"0"];
+    for (int i=0;i<64;i++) [deep appendString:@"]"];
+    [deep appendString:@"}"];Raw(deep);
+    __block BOOL rejected=NO;
+    [api searchText:@"fixture" type:@"tracks" completion:^(id r,NSError *e){rejected=!r && e.code==17;}];
+    CHECK(rejected,"search JSON deeper than64 rejected before Foundation parser");
+    Reset();[fixtures addObject:[NSDictionary dictionaryWithObject:[deep dataUsingEncoding:NSUTF16LittleEndianStringEncoding] forKey:@"data"]];rejected=NO;
+    [api searchText:@"fixture" type:@"tracks" completion:^(id r,NSError *e){rejected=!r && e.code==17;}];
+    CHECK(rejected,"nonUTF8 JSON cannot bypass byte-oriented search depth guard");
+    Reset();NSMutableString *allowed=[NSMutableString stringWithString:@"{\"result\":"];
+    for (int i=0;i<63;i++) [allowed appendString:@"["];
+    [allowed appendString:@"0"];
+    for (int i=0;i<63;i++) [allowed appendString:@"]"];
+    [allowed appendString:@"}"];Raw(allowed);__block BOOL accepted=NO;
+    [api searchText:@"fixture" type:@"tracks" completion:^(id r,NSError *e){accepted=r!=nil && !e;}];
+    CHECK(accepted,"search JSON nesting exactly64 remains accepted");
+    Reset();Envelope([NSDictionary dictionaryWithObject:@"braces [[[{{{ \"quoted\" \\ end" forKey:@"text"]);accepted=NO;
+    [api searchText:@"fixture" type:@"tracks" completion:^(id r,NSError *e){accepted=r!=nil && !e;}];
+    CHECK(accepted,"quoted braces, escaped quotes and backslashes do not affect JSON depth");
+    NSString *prefix=@"{\"result\":\"",*suffix=@"\"}";
+    NSUInteger padding=1024*1024-[prefix length]-[suffix length];
+    NSString *limit=[NSString stringWithFormat:@"%@%@%@",prefix,[@"a" stringByPaddingToLength:padding withString:@"a" startingAtIndex:0],suffix];
+    Reset();Raw(limit);accepted=NO;
+    [api searchText:@"fixture" type:@"tracks" completion:^(id r,NSError *e){accepted=r!=nil && !e;}];
+    CHECK(accepted,"search response exactly1MiB remains accepted");
+    Reset();Raw([limit stringByAppendingString:@" "]);rejected=NO;
+    [api searchText:@"fixture" type:@"tracks" completion:^(id r,NSError *e){rejected=!r && e.code==17;}];
+    CHECK(rejected,"search response above1MiB rejected before JSON parse even with fake transport");
+    Reset();Raw(deep);accepted=NO;
+    [api accountStatusWithCompletion:^(id r,NSError *e){accepted=r!=nil && !e;}];
+    CHECK(accepted,"search depth policy does not change ordinary account response parsing");
+}
+
 static void TestCollectionRequests(void) {
     Reset(); Envelope([NSArray array]);
     [[LMAPIClient sharedClient] playlistsForUserID:@"123/../?x=1" completion:^(id r, NSError *e) {}];
@@ -380,7 +418,7 @@ static void TestCollectionRequests(void) {
 int main(void) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     requests = [[NSMutableArray alloc] init]; fixtures = [[NSMutableArray alloc] init];
-    TestSearch(); TestEnvelopes(); TestMediaOrigins(); TestStreamResolution(); TestHexAndJSONMetadata(); TestMalformedVariants(); TestCollectionRequests(); TestLikedBatchMembership(); TestStreamCancellation(); TestLikeAndAlbums();
+    TestSearch(); TestEnvelopes(); TestMediaOrigins(); TestStreamResolution(); TestHexAndJSONMetadata(); TestMalformedVariants(); TestCollectionRequests(); TestLikedBatchMembership(); TestStreamCancellation(); TestLikeAndAlbums(); TestSearchResourceLimits();
     printf("API contract checks: %d, failures: %d\n", checks, failures);
     [requests release]; [fixtures release]; [pool drain];
     return failures ? 1 : 0;

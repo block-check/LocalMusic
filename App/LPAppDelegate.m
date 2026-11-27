@@ -6,6 +6,7 @@
 #import "LMAudioCoordinator.h"
 #import "LMVisualAssets.h"
 #import "LMDiagnosticReport.h"
+#import "LMContentClient.h"
 
 @interface LMNavigationController : UINavigationController
 @end
@@ -39,6 +40,11 @@
 #endif
     [self.window makeKeyAndVisible];
     return YES;
+}
+
+- (void)applicationDidReceiveMemoryWarning:(UIApplication *)application {
+    (void)application;
+    [[LMContentClient sharedClient] purgePlayerCache];
 }
 
 - (void)dealloc {

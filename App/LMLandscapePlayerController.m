@@ -60,6 +60,11 @@ static NSString *LMLandscapeTime(double seconds) {
     _artistLabel.textColor = [UIColor darkGrayColor];
     _artistLabel.numberOfLines = 2;
     _artistLabel.backgroundColor = [UIColor clearColor];
+    _artistLabel.userInteractionEnabled = YES;
+    [_artistLabel addGestureRecognizer:[[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(openArtist)] autorelease]];
+    _artistLabel.textColor = [UIColor colorWithRed:0 green:0.4 blue:0.9 alpha:1];
+    _artistLabel.isAccessibilityElement = YES;
+    _artistLabel.accessibilityTraits = UIAccessibilityTraitButton;
     [self.view addSubview:_artistLabel];
     _position = [[UISlider alloc] initWithFrame:CGRectZero];
     _position.enabled = NO;
@@ -102,9 +107,9 @@ static NSString *LMLandscapeTime(double seconds) {
     _likeButton.frame = CGRectMake(x + right / 2, top + 212, right / 2, 44);
 }
 - (BOOL)shouldAutorotate { return YES; }
-- (NSUInteger)supportedInterfaceOrientations { return UIInterfaceOrientationMaskLandscape; }
+- (NSUInteger)supportedInterfaceOrientations { return UIInterfaceOrientationMaskAllButUpsideDown; }
 - (BOOL)shouldAutorotateToInterfaceOrientation:(UIInterfaceOrientation)orientation {
-    return UIInterfaceOrientationIsLandscape(orientation);
+    return orientation != UIInterfaceOrientationPortraitUpsideDown;
 }
 - (UIInterfaceOrientation)preferredInterfaceOrientationForPresentation {
     UIDeviceOrientation orientation = [UIDevice currentDevice].orientation;
@@ -116,11 +121,13 @@ static NSString *LMLandscapeTime(double seconds) {
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     _visible = YES;
+    _transition.ready = false;
     _savedStatusBarHidden = [UIApplication sharedApplication].statusBarHidden;
     [[UIApplication sharedApplication] setStatusBarHidden:YES withAnimation:UIStatusBarAnimationNone];
     [[UIDevice currentDevice] beginGeneratingDeviceOrientationNotifications];
     _ownsOrientationNotifications = YES;
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(orientationChanged:) name:UIDeviceOrientationDidChangeNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(orientationChanged:) name:UIApplicationDidBecomeActiveNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(trackChanged:) name:@"LMNowPlayingChanged" object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(likeStateChanged:) name:@"LMLikeStateChanged" object:nil];
     [_controls refreshLikeState];
@@ -132,8 +139,29 @@ static NSString *LMLandscapeTime(double seconds) {
     }
     [self updatePosition:CMTimeGetSeconds(_player.currentTime)];
 }
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    _transition.ready = true;
+    if (!_orientationTimer) {
+        _orientationTimer = [[NSTimer timerWithTimeInterval:0.5 target:self selector:@selector(pollOrientation) userInfo:nil repeats:YES] retain];
+        [[NSRunLoop mainRunLoop] addTimer:_orientationTimer forMode:NSRunLoopCommonModes];
+    }
+    [self pollOrientation];
+}
+- (void)pollOrientation {
+    if (!_visible) return;
+    UIDeviceOrientation orientation = [UIDevice currentDevice].orientation;
+    if (orientation == UIDeviceOrientationPortrait || orientation == UIDeviceOrientationPortraitUpsideDown) [self closeManually:NO];
+    else if (_transition.requested) [self tryDismiss];
+}
+- (void)didRotateFromInterfaceOrientation:(UIInterfaceOrientation)orientation {
+    [super didRotateFromInterfaceOrientation:orientation];
+    if (UIInterfaceOrientationIsPortrait(self.interfaceOrientation)) [self closeManually:NO];
+}
 - (void)viewWillDisappear:(BOOL)animated {
     _visible = NO;
+    _transition.ready = false;
+    [_orientationTimer invalidate]; [_orientationTimer release]; _orientationTimer = nil;
     ++_generation;
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [self removeTimeObserver];
@@ -168,15 +196,21 @@ static NSString *LMLandscapeTime(double seconds) {
     [self updateLikeState];
     _titleLabel.text = LMLandscapeText([_track objectForKey:@"title"]);
     NSMutableArray *names = [NSMutableArray array];
+    BOOL canOpen = NO;
     id artists = [_track objectForKey:@"artists"];
     if ([artists isKindOfClass:[NSArray class]]) for (id artist in artists) {
         if ([artist isKindOfClass:[NSDictionary class]]) {
             NSString *name = LMLandscapeText([artist objectForKey:@"name"]);
             if ([name length]) [names addObject:name];
+            id artistID = [artist objectForKey:@"id"];
+            if (([artistID isKindOfClass:[NSString class]] && [artistID length]) || [artistID isKindOfClass:[NSNumber class]]) canOpen = YES;
         }
     }
     NSString *fallback = LMLandscapeText([_track objectForKey:@"artist"]);
     _artistLabel.text = [names count] ? [names componentsJoinedByString:@", "] : fallback;
+    _artistLabel.userInteractionEnabled = canOpen && _controls;
+    _artistLabel.textColor = canOpen ? [UIColor colorWithRed:0 green:0.4 blue:0.9 alpha:1] : [UIColor darkGrayColor];
+    _artistLabel.accessibilityTraits = canOpen ? UIAccessibilityTraitButton : UIAccessibilityTraitStaticText;
     _artwork.image = [UIImage imageNamed:@"Assets/cover_placeholder"];
     NSString *uri = LMLandscapeText([_track objectForKey:@"coverUri"]);
     id albums = [_track objectForKey:@"albums"];
@@ -241,20 +275,42 @@ static NSString *LMLandscapeTime(double seconds) {
     if (!_closing && [_controls canToggleLike]) [_controls landscapePlayerToggleLike:self];
     [self updateLikeState];
 }
+- (void)openArtist {
+    if (_closing || !_artistLabel.userInteractionEnabled) return;
+    [_artistTrack release]; _artistTrack = [_track copy];
+    [self closeManually:YES];
+}
 - (void)done { [self closeManually:YES]; }
 - (void)closeManually:(BOOL)manual {
-    if (_closing) return;
+    LMLandscapeRequestClose(&_transition, manual);
+    [self tryDismiss];
+}
+- (void)tryDismiss {
+    UIViewController *presenter = self.presentingViewController;
+    BOOL stable = presenter && !self.isBeingPresented && !self.isBeingDismissed;
+    if (!LMLandscapeBeginDismissal(&_transition, stable)) return;
     _closing = YES;
     ++_generation;
-    [self dismissViewControllerAnimated:YES completion:^{
-        [_controls landscapePlayerDidClose:self manually:manual];
-    }];
+    [presenter dismissViewControllerAnimated:YES completion:^{ [self finishClosing]; }];
+}
+- (void)finishClosing {
+    if (_transition.finished) return;
+    LMLandscapeFinishDismissal(&_transition);
+    id<LMLandscapePlayerControls> controls = _controls;
+    NSDictionary *artistTrack = [[_artistTrack retain] autorelease];
+    [controls landscapePlayerDidClose:self manually:_transition.manual];
+    if (artistTrack) [controls showArtistsForTrack:artistTrack];
+}
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    if (!self.presentingViewController && !_transition.dismissing && !_transition.finished) [self finishClosing];
 }
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [_orientationTimer invalidate]; [_orientationTimer release];
     if (_ownsOrientationNotifications) [[UIDevice currentDevice] endGeneratingDeviceOrientationNotifications];
     [self removeTimeObserver];
-    [_player release]; [_track release]; [_artwork release];
+    [_player release]; [_track release]; [_artistTrack release]; [_artwork release];
     [_titleLabel release]; [_artistLabel release]; [_timeLabel release]; [_position release];
     [_previousButton release]; [_playButton release]; [_nextButton release]; [_shuffleButton release]; [_likeButton release]; [_doneButton release];
     [super dealloc];

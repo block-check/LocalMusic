@@ -6,6 +6,7 @@
 - (BOOL)isCurrentTrackLiked;
 - (BOOL)canToggleLike;
 - (void)refreshLikeState;
+- (void)showArtistsForTrack:(NSDictionary *)track;
 @end
 
 @interface LMNowPlayingController : UIViewController <UITableViewDelegate, UITableViewDataSource> {
@@ -13,6 +14,7 @@
     NSDictionary *_track;
     UIImageView *_artwork;
     UILabel *_caption;
+    UILabel *_artistLabel;
     UILabel *_status;
     UITableView *_lyricsTable;
     NSArray *_lines;
@@ -26,8 +28,11 @@
     id<LMNowPlayingActions> _actions;
     UIBarButtonItem *_likeButton;
     BOOL _visible;
+    NSTimeInterval _initialPlaybackPosition;
 }
 /* The actions owner must outlive this controller or clear the property. */
 @property(nonatomic, assign) id<LMNowPlayingActions> actions;
+/* Display a restored checkpoint while AVPlayer intentionally has no item. */
+@property(nonatomic, assign) NSTimeInterval initialPlaybackPosition;
 - (id)initWithPlayer:(AVPlayer *)player track:(NSDictionary *)track;
 @end

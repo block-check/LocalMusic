@@ -9,8 +9,16 @@
 + (NSString *)lyricsSignatureForTrackID:(NSString *)trackID timestamp:(unsigned long long)timestamp;
 @end
 
-@interface LMContentClient : NSObject
+@interface LMContentClient : NSObject {
+    NSString *_cachedCoverURL, *_cachedLyricsTrackID;
+    NSData *_cachedCoverData, *_cachedLyricsData, *_lyricsAccountKey;
+    NSUInteger _coverCacheGeneration, _lyricsCacheGeneration;
+}
 + (LMContentClient *)sharedClient;
+/* Session memory only: one cover and one lyrics entry, each <=2MiB.
+ * Call from applicationDidReceiveMemoryWarning: and on explicit account reset.
+ * Also invalidates in-flight cache writes; requests themselves are not cancelled. */
+- (void)purgePlayerCache;
 /* Results: @{text, lines:@[@{time:seconds,text}], format:LRC/TEXT}, or NSData cover.
  * All transport completions arrive on the main thread. OAuth only reaches the
  * exact API host; resource requests never carry it and never follow redirects. */

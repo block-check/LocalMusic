@@ -19,7 +19,8 @@ def main():
             'tools/run_host_oauth_tests.py',
             'tools/run_host_diagnostics_tests.py',
             'tools/run_host_content_tests.py', 'tools/run_host_catalog_tests.py',
-            'tools/run_host_queue_tests.py', 'tools/run_host_download_tests.py',
+            'tools/run_host_queue_tests.py', 'tools/run_host_session_tests.py',
+            'tools/run_host_download_tests.py',
             'tools/run_host_audio_tests.py', 'tools/run_host_library_tests.py',
             'tools/run_host_proxy_tests.py', 'tests/run_transport_integration.py'))
     for command in commands:

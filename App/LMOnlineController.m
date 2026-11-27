@@ -11,10 +11,21 @@
 #import "LMLoginController.h"
 #import "LMOAuthClient.h"
 #import "LMDiagnosticsController.h"
+#import "LMDiagnosticReport.h"
+#import "LMContentClient.h"
+#import "LMPlaybackSession.h"
+#include <math.h>
 #import <MediaPlayer/MediaPlayer.h>
+#import <dispatch/dispatch.h>
 
 static NSString *LMText(id value) {
     return [value isKindOfClass:[NSString class]] ? value : ([value isKindOfClass:[NSNumber class]] ? [value stringValue] : @"");
+}
+
+static NSString *LMAccountCaptionText(id value) {
+    if (![value isKindOfClass:[NSString class]]) return nil;
+    NSString *text = [value stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    return [text length] && [text length] <= 128 ? text : nil;
 }
 
 @implementation LMOnlineController
@@ -40,6 +51,7 @@ static NSString *LMText(id value) {
     [_scope addTarget:self action:@selector(scopeChanged) forControlEvents:UIControlEventValueChanged];
     [header addSubview:_scope];
     self.tableView.tableHeaderView = header;
+    [self setSearchTypesVisible:NO];
     _message = [[UILabel alloc] initWithFrame:CGRectMake(8, 0, 304, 110)];
     _message.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     _message.numberOfLines = 5;
@@ -86,6 +98,9 @@ static NSString *LMText(id value) {
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(deviceOrientationChanged:) name:UIApplicationDidBecomeActiveNotification object:nil];
     _ownsOrientationNotifications = ![[UIDevice currentDevice] isGeneratingDeviceOrientationNotifications];
     if (_ownsOrientationNotifications) [[UIDevice currentDevice] beginGeneratingDeviceOrientationNotifications];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(persistSessionNotification:) name:UIApplicationDidEnterBackgroundNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(persistSessionNotification:) name:UIApplicationWillTerminateNotification object:nil];
+    [self restorePlaybackSession];
     if ([[LMCredentials token] length]) [self loadAccountAndLikes:YES];
 }
 - (BOOL)canBecomeFirstResponder { return YES; }
@@ -93,9 +108,11 @@ static NSString *LMText(id value) {
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
     [self becomeFirstResponder];
+    if ([self presentRestoredPlayerIfPossible]) return;
     [self maybePresentLandscapePlayer];
 }
 - (void)deviceOrientationChanged:(NSNotification *)notification {
+    if ([self presentRestoredPlayerIfPossible]) return;
     UIDeviceOrientation orientation = [UIDevice currentDevice].orientation;
     if (orientation == UIDeviceOrientationPortrait) _landscapeSuppressed = NO;
     [self maybePresentLandscapePlayer];
@@ -103,7 +120,7 @@ static NSString *LMText(id value) {
 - (void)maybePresentLandscapePlayer {
     UIDeviceOrientation orientation = [UIDevice currentDevice].orientation;
     if (!UIDeviceOrientationIsLandscape(orientation) || _landscapeSuppressed || _landscapeController ||
-        !_currentTrack || !_player.currentItem || _activeMenu ||
+        !_currentTrack || !_player.currentItem || _activeMenu || _collectionMenu ||
         [UIApplication sharedApplication].applicationState != UIApplicationStateActive) return;
     UINavigationController *navigation = self.navigationController;
     if (self.tabBarController && self.tabBarController.selectedViewController != navigation) return;
@@ -167,9 +184,47 @@ static NSString *LMText(id value) {
     _message.text = [_results count] ? [NSString stringWithFormat:@"Found: %lu", (unsigned long)[_results count]] : @"No results.";
     [self.tableView reloadData];
 }
+- (void)setSearchTypesVisible:(BOOL)visible {
+    _scope.hidden = !visible;
+    UIView *header = self.tableView.tableHeaderView;
+    CGFloat height = visible ? 80 : 44;
+    if (header.frame.size.height != height) {
+        CGRect frame = header.frame; frame.size.height = height; header.frame = frame;
+        self.tableView.tableHeaderView = header;
+    }
+}
+- (void)showArtistsForTrack:(NSDictionary *)track {
+    NSMutableArray *artists = [NSMutableArray array];
+    id raw = [track objectForKey:@"artists"];
+    if ([raw isKindOfClass:[NSArray class]]) for (id artist in raw) {
+        if ([artist isKindOfClass:[NSDictionary class]] && [LMText([artist objectForKey:@"id"]) length]) [artists addObject:artist];
+    }
+    if (![artists count]) return;
+    _landscapeSuppressed = YES;
+    if (_landscapeController) {
+        LMLandscapePlayerController *controller = _landscapeController;
+        [self.navigationController dismissViewControllerAnimated:YES completion:^{
+            [self landscapePlayerDidClose:controller manually:YES];
+            [self openArtists:artists];
+        }];
+    } else [self openArtists:artists];
+}
+- (void)openArtists:(NSArray *)artists {
+    [self.navigationController popToViewController:self animated:YES];
+    [self setSearchTypesVisible:NO];
+    [self clearLikedPages];
+    NSUInteger generation = ++_generation;
+    if ([artists count] > 1) { [self showItems:artists kind:@"artists"]; return; }
+    _message.text = @"Loading artist tracks…";
+    [[LMCatalogClient sharedClient] artistTracksForID:LMText([[artists objectAtIndex:0] objectForKey:@"id"]) completion:^(id tracks, NSError *error) {
+        if (generation != _generation) return;
+        if (error) [self error:error]; else [self showTracks:tracks];
+    }];
+}
 - (void)scopeChanged { [self dismissKeyboard]; if ([_search.text length]) [self searchBarSearchButtonClicked:_search]; }
 - (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText {
     _scope.enabled = [[searchText stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] length] > 0;
+    [self setSearchTypesVisible:_scope.enabled];
 }
 - (void)clearLikedPages { [_likedIDs release]; _likedIDs = nil; _likedCursor = 0; _loadingLikedPage = NO; _moreLikedButton.hidden = YES; }
 - (void)dismissKeyboard { [self.view endEditing:YES]; }
@@ -187,24 +242,37 @@ static NSString *LMText(id value) {
     [searchBar resignFirstResponder];
     NSString *text = [searchBar.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (![text length]) return;
+    [LMDiagnosticReport recordSearchPhase:@"ui-submit" bytes:0 items:0];
+    [self setSearchTypesVisible:YES];
     [self clearLikedPages];
     NSUInteger generation = ++_generation;
+    NSInteger scope = _scope.selectedSegmentIndex;
+    if (scope < 0 || scope > 3) { scope = 0; _scope.selectedSegmentIndex = 0; }
+    NSString *kind = [[NSArray arrayWithObjects:@"tracks", @"artists", @"albums", @"playlists", nil] objectAtIndex:scope];
+    [LMDiagnosticReport recordSearchPhase:@"render-start" bytes:0 items:0];
+    [self showItems:nil kind:kind];
+    [LMDiagnosticReport recordSearchPhase:@"render-complete" bytes:0 items:0];
     _message.text = @"Searching…";
-    NSString *kind = [[NSArray arrayWithObjects:@"tracks", @"artists", @"albums", @"playlists", nil] objectAtIndex:_scope.selectedSegmentIndex];
+    [self.tableView setContentOffset:CGPointZero animated:NO];
     [[LMAPIClient sharedClient] searchText:text type:kind completion:^(id result, NSError *error) {
         if (generation != _generation) return;
-        if (error) { [self error:error]; return; }
+        [LMDiagnosticReport recordSearchPhase:@"search-completion" bytes:0 items:0];
+        if (error) { [LMDiagnosticReport recordSearchPhase:@"request-error" bytes:0 items:0]; [self error:error]; return; }
         id tracks = [result isKindOfClass:[NSDictionary class]] ? [result objectForKey:kind] : nil;
-        [self showItems:[tracks isKindOfClass:[NSDictionary class]] ? [tracks objectForKey:@"results"] : nil kind:kind];
+        id items = [tracks isKindOfClass:[NSDictionary class]] ? [tracks objectForKey:@"results"] : nil;
+        NSUInteger count = [items isKindOfClass:[NSArray class]] ? [items count] : 0;
+        [LMDiagnosticReport recordSearchPhase:@"render-start" bytes:0 items:count];
+        [self showItems:items kind:kind];
+        [LMDiagnosticReport recordSearchPhase:@"render-complete" bytes:0 items:[_results count]];
     }];
 }
 - (void)account {
     NSString *signIn = [[LMCredentials token] length] ? @"Switch Account" : @"Sign In with Yandex";
-    UIActionSheet *menu = [[[UIActionSheet alloc] initWithTitle:@"Account" delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:signIn, @"Enter OAuth Token", @"Sign Out", @"Diagnostics", nil] autorelease];
+    UIActionSheet *menu = [[[UIActionSheet alloc] initWithTitle:(_accountCaption ?: @"Account") delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:signIn, @"Enter OAuth Token", @"Sign Out", @"Diagnostics", nil] autorelease];
     menu.tag = 100; [self presentMenu:menu];
 }
 - (void)presentMenu:(UIActionSheet *)menu {
-    if (_activeMenu) return;
+    if (_activeMenu || _collectionMenu) return;
     [self.view endEditing:YES];
     _activeMenu = [menu retain];
     UITabBar *tabBar = self.tabBarController.tabBar;
@@ -241,6 +309,10 @@ static NSString *LMText(id value) {
     [self loadAccountAndLikes:YES];
 }
 - (void)resetAccountState {
+    [LMPlaybackSession deleteFromDirectory:[LMPlaybackSession defaultDirectory] error:NULL];
+    _restorePlayerOnAppear = NO; _resumePending = NO; _resumeSeekInFlight = NO; _resumePosition = 0;
+    [_accountCaption release]; _accountCaption = nil;
+    [[LMContentClient sharedClient] purgePlayerCache];
     ++_accountGeneration; ++_likeMutationGeneration;
     [_likeRequest cancel]; [_likeRequest release]; _likeRequest = nil;
     [_likedTrackIDs release]; _likedTrackIDs = nil; _loadingLikeState = NO;
@@ -269,6 +341,7 @@ static NSString *LMText(id value) {
     [self loadAccountAndLikes:YES];
 }
 - (void)loadAccountAndLikes:(BOOL)loadLikes {
+    [self setSearchTypesVisible:NO];
     NSUInteger generation = ++_generation;
     _message.text = @"Checking account…";
     [[LMAPIClient sharedClient] accountStatusWithCompletion:^(id result, NSError *error) {
@@ -276,6 +349,13 @@ static NSString *LMText(id value) {
         if (error) { [self error:error]; return; }
         id account = [result isKindOfClass:[NSDictionary class]] ? [result objectForKey:@"account"] : nil;
         [_userID release]; _userID = [LMText([account isKindOfClass:[NSDictionary class]] ? [account objectForKey:@"uid"] : nil) copy];
+        [_accountCaption release]; _accountCaption = nil;
+        if ([account isKindOfClass:[NSDictionary class]]) {
+            NSString *name = LMAccountCaptionText([account objectForKey:@"displayName"]) ?: LMAccountCaptionText([account objectForKey:@"fullName"]);
+            NSString *email = LMAccountCaptionText([account objectForKey:@"email"]);
+            NSString *login = LMAccountCaptionText([account objectForKey:@"login"]);
+            _accountCaption = [(name && email ? [NSString stringWithFormat:@"%@\n%@",name,email] : (name ?: email ?: login)) copy];
+        }
         _message.text = [_userID length] ? @"Signed in. Search for music to get started." : @"Could not load your account.";
         if (loadLikes && [_userID length]) [self requestLikes:generation];
     }];
@@ -325,15 +405,42 @@ static NSString *LMText(id value) {
     }];
 }
 - (void)libraryActions {
-    NSUserDefaults *settings = [NSUserDefaults standardUserDefaults];
-    NSInteger repeat = [settings integerForKey:@"repeatMode"];
-    if (repeat < 0 || repeat > 2) repeat = 0;
-    NSString *repeatTitle = [[NSArray arrayWithObjects:@"Repeat: Off", @"Repeat: One", @"Repeat: All", nil] objectAtIndex:repeat];
-    UIActionSheet *menu = [[[UIActionSheet alloc] initWithTitle:@"Collection and Queue" delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:@"Liked Tracks", @"Liked Albums", @"Playlists", @"My Wave", repeatTitle, nil] autorelease];
+    if (_activeMenu || _collectionMenu || !self.view.window) return;
+    [self dismissKeyboard];
 #if LM_ENABLE_LOCAL_LIBRARY
-    [menu addButtonWithTitle:@"Save for Offline"];
+    BOOL offlineEnabled = YES;
+#else
+    BOOL offlineEnabled = NO;
 #endif
-    [self presentMenu:menu];
+    _collectionMenu = [[LMCollectionMenu alloc] initWithFrame:self.view.window.bounds offlineEnabled:offlineEnabled];
+    _collectionMenu.delegate = self;
+    _collectionMenu.repeatMode = [[NSUserDefaults standardUserDefaults] integerForKey:@"repeatMode"];
+    [self.view.window addSubview:_collectionMenu];
+}
+- (void)collectionMenuDidDismiss:(LMCollectionMenu *)menu {
+    if (menu != _collectionMenu) return;
+    _collectionMenu.delegate = nil;
+    [_collectionMenu removeFromSuperview];
+    [_collectionMenu release]; _collectionMenu = nil;
+}
+- (void)collectionMenu:(LMCollectionMenu *)menu didSelectItem:(NSInteger)item {
+    if (menu != _collectionMenu) return;
+    if (item == 4) {
+        NSUserDefaults *settings = [NSUserDefaults standardUserDefaults];
+        NSInteger mode = (menu.repeatMode + 1) % 3;
+        [settings setInteger:mode forKey:@"repeatMode"];
+        menu.repeatMode = mode;
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"LMQueueOptionsChanged" object:self];
+        return;
+    }
+    [self collectionMenuDidDismiss:menu];
+    if (item == 0) [self liked];
+    else if (item == 1) [self likedAlbums];
+    else if (item == 2) [self personalPlaylists];
+    else if (item == 3) [self loadWave];
+#if LM_ENABLE_LOCAL_LIBRARY
+    else if (item == 5) [self downloadCurrent];
+#endif
 }
 - (void)actionSheet:(UIActionSheet *)actionSheet didDismissWithButtonIndex:(NSInteger)buttonIndex {
     NSInteger menuTag = actionSheet.tag;
@@ -357,21 +464,8 @@ static NSString *LMText(id value) {
         }
         return;
     }
-    if (buttonIndex == 0) [self liked];
-    else if (buttonIndex == 1) [self likedAlbums];
-    else if (buttonIndex == 2) [self personalPlaylists];
-    else if (buttonIndex == 3) [self loadWave];
-    else if (buttonIndex == 4) {
-        NSUserDefaults *settings = [NSUserDefaults standardUserDefaults];
-        NSInteger mode = ([settings integerForKey:@"repeatMode"] + 1) % 3;
-        [settings setInteger:mode forKey:@"repeatMode"];
-        [[NSNotificationCenter defaultCenter] postNotificationName:@"LMQueueOptionsChanged" object:self];
-        _message.text = [[NSArray arrayWithObjects:@"Repeat off.", @"Repeat one.", @"Repeat all.", nil] objectAtIndex:mode];
-    }
-#if LM_ENABLE_LOCAL_LIBRARY
-    else if (buttonIndex == 5) [self downloadCurrent];
-#endif
 }
+
 - (void)toggleShuffle {
     NSUserDefaults *settings = [NSUserDefaults standardUserDefaults];
     [settings setBool:![settings boolForKey:@"shuffle"] forKey:@"shuffle"];
@@ -399,6 +493,7 @@ static NSString *LMText(id value) {
     [self queueOptionsChanged:nil];
 }
 - (void)personalPlaylists {
+    [self setSearchTypesVisible:NO];
     [self clearLikedPages];
     NSUInteger generation = ++_generation;
     _message.text = @"Loading playlists…";
@@ -415,6 +510,7 @@ static NSString *LMText(id value) {
     }];
 }
 - (void)likedAlbums {
+    [self setSearchTypesVisible:NO];
     [self clearLikedPages];
     NSUInteger generation = ++_generation;
     _message.text = @"Loading liked albums…";
@@ -431,6 +527,7 @@ static NSString *LMText(id value) {
     }];
 }
 - (void)loadWave {
+    [self setSearchTypesVisible:NO];
     [self clearLikedPages];
     NSUInteger generation = ++_generation;
     NSUInteger playback = ++_playGeneration;
@@ -448,10 +545,16 @@ static NSString *LMText(id value) {
 }
 - (void)playIndex:(NSInteger)index {
     if (index < 0 || (NSUInteger)index >= [_queue count]) return;
+    NSDictionary *selectedTrack = [_queue objectAtIndex:index];
+    BOOL restoring = _resumePending && !_player.currentItem && index == _queueIndex &&
+        [LMText([_currentTrack objectForKey:@"id"]) isEqualToString:LMText([selectedTrack objectForKey:@"id"])];
+    if (!restoring) { _resumePending = NO; _resumePosition = 0; }
+    _resumeSeekInFlight = NO;
     _queueIndex = index;
     [_playbackQueue selectIndex:index];
     NSDictionary *track = [_queue objectAtIndex:index];
     NSUInteger generation = ++_playGeneration;
+    if (_resumePending) _resumeGeneration = generation;
     [self cancelStreamRequest];
     _message.text = @"Preparing stream…";
     self.navigationItem.prompt = @"Preparing stream…";
@@ -514,14 +617,68 @@ static NSString *LMText(id value) {
     [item addObserver:self forKeyPath:@"status" options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionInitial context:self];
     [_currentTrack release]; _currentTrack = [track copy];
     [[NSNotificationCenter defaultCenter] postNotificationName:@"LMNowPlayingChanged" object:track userInfo:[NSDictionary dictionaryWithObject:_player forKey:@"player"]];
-    [_player play];
+    if (!_resumePending && !_resumeSeekInFlight) [_player play];
     _playButton.title = @"Pause";
     _message.text = LMText([track objectForKey:@"title"]);
     [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo = [NSDictionary dictionaryWithObject:LMText([track objectForKey:@"title"]) forKey:MPMediaItemPropertyTitle];
+    [self savePlaybackSession];
     [self maybePresentLandscapePlayer];
 }
+- (BOOL)presentRestoredPlayerIfPossible {
+    if (!_restorePlayerOnAppear || self.navigationController.topViewController != self ||
+        !self.view.window || self.navigationController.presentedViewController || _activeMenu || _collectionMenu ||
+        [UIApplication sharedApplication].applicationState != UIApplicationStateActive) return NO;
+    _restorePlayerOnAppear = NO;
+    [self showNowPlaying]; return YES;
+}
+- (void)restorePlaybackSession {
+    NSDictionary *snapshot = [LMPlaybackSession loadFromDirectory:[LMPlaybackSession defaultDirectory] error:NULL];
+    if (!snapshot) return;
+    NSArray *tracks = [snapshot objectForKey:@"tracks"];
+    LMPlaybackQueue *queue = [[LMPlaybackQueue alloc] initWithTracks:tracks sessionState:[snapshot objectForKey:@"queue"]];
+    if (!queue) return;
+    [_queue release]; _queue = [tracks copy];
+    [_playbackQueue release]; _playbackQueue = queue;
+    _queueIndex = queue.currentIndex;
+    [_queueOrigin release]; _queueOrigin = [[snapshot objectForKey:@"origin"] copy];
+    _waveMode = [[snapshot objectForKey:@"wave"] boolValue];
+    [_currentTrack release]; _currentTrack = [[tracks objectAtIndex:(NSUInteger)_queueIndex] copy];
+    if (!_player) _player = [[AVPlayer alloc] init];
+    _resumePosition = [[snapshot objectForKey:@"time"] doubleValue];
+    _resumePending = YES; _restorePlayerOnAppear = YES;
+    _playButton.title = @"Play";
+    NSUserDefaults *settings = [NSUserDefaults standardUserDefaults];
+    [settings setBool:queue.shuffled forKey:@"shuffle"];
+    [settings setInteger:queue.repeatMode forKey:@"repeatMode"];
+    [self queueOptionsChanged:nil];
+    [self showTracks:tracks]; [self showQueueStatus];
+}
+- (void)savePlaybackSession {
+    if (!_currentTrack || !_playbackQueue || _queueIndex < 0 || (NSUInteger)_queueIndex >= [_queue count] ||
+        ![LMText([_currentTrack objectForKey:@"id"]) isEqualToString:LMText([[_queue objectAtIndex:(NSUInteger)_queueIndex] objectForKey:@"id"])]) return;
+    NSTimeInterval time = _resumePending ? _resumePosition : (_player.currentItem ? CMTimeGetSeconds(_player.currentTime) : 0);
+    if (!isfinite(time) || time < 0) return;
+    [LMPlaybackSession saveTracks:_queue queue:_playbackQueue time:time origin:_queueOrigin ?: @"Tracks" wave:_waveMode directory:[LMPlaybackSession defaultDirectory] error:NULL];
+}
+- (void)persistSessionNotification:(NSNotification *)notification { [self savePlaybackSession]; }
+- (void)beginRestoredSeek:(AVPlayerItem *)item {
+    if (!_resumePending || _resumeSeekInFlight || item != _player.currentItem || item.status != AVPlayerItemStatusReadyToPlay || _resumeGeneration != _playGeneration) return;
+    _resumeSeekInFlight = YES;
+    NSUInteger generation = _playGeneration;
+    NSTimeInterval duration = CMTimeGetSeconds(item.duration), target = _resumePosition;
+    if (isfinite(duration) && duration > 0) target = MIN(target, MAX(0, duration - 0.1));
+    [_player seekToTime:CMTimeMakeWithSeconds(target,600) completionHandler:^(BOOL finished) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (generation != _playGeneration || item != _player.currentItem || !_resumeSeekInFlight) return;
+            _resumeSeekInFlight = NO;
+            if (finished) { _resumePending = NO; [_player play]; _playButton.title = @"Pause"; }
+            else { _resumePending = NO; _playButton.title = @"Play"; }
+            [self savePlaybackSession];
+        });
+    }];
+}
 - (void)stopObservingItem {
-    if (_player.currentItem) [_player.currentItem removeObserver:self forKeyPath:@"status" context:self];
+    if (_player.currentItem) { [_player.currentItem cancelPendingSeeks]; [_player.currentItem removeObserver:self forKeyPath:@"status" context:self]; }
 }
 - (void)showNowPlaying {
     [self dismissKeyboard];
@@ -529,6 +686,7 @@ static NSString *LMText(id value) {
     if ([self.navigationController.topViewController isKindOfClass:[LMNowPlayingController class]]) return;
     LMNowPlayingController *controller = [[[LMNowPlayingController alloc] initWithPlayer:_player track:_currentTrack] autorelease];
     controller.actions = self;
+    controller.initialPlaybackPosition = _resumePending ? _resumePosition : 0;
     controller.toolbarItems = self.toolbarItems;
     [self.navigationController pushViewController:controller animated:YES];
 }
@@ -605,38 +763,60 @@ static NSString *LMText(id value) {
 - (void)playerItemStatusChanged:(AVPlayerItem *)item {
     if (item != _player.currentItem) return;
     if (item.status == AVPlayerItemStatusFailed) { [_player pause]; _playButton.title = @"Play"; [self playbackError:item.error]; }
-    else if (item.status == AVPlayerItemStatusReadyToPlay && !_streamRequest) [self showQueueStatus];
+    else if (item.status == AVPlayerItemStatusReadyToPlay && !_streamRequest) {
+        [self showQueueStatus];
+        if (_resumePending && _resumeGeneration == _playGeneration) [self beginRestoredSeek:item];
+    }
 }
 - (void)togglePlay {
     [self dismissKeyboard];
-    if (!_player.currentItem) { [self pauseOnline]; return; }
+    if (_streamRequest || _resumeSeekInFlight || (_resumePending && _resumeGeneration == _playGeneration && _player.currentItem)) { [self pauseOnline]; return; }
+    if (!_player.currentItem) {
+        if (_currentTrack && _queueIndex >= 0 && (NSUInteger)_queueIndex < [_queue count]) [self playIndex:_queueIndex];
+        return;
+    }
     if (_player.rate > 0) [self pauseOnline];
     else [self resumeOnline];
 }
-- (void)pauseOnline { ++_playGeneration; [self cancelStreamRequest]; self.navigationItem.prompt = nil; [_player pause]; _playButton.title = @"Play"; }
+- (void)pauseOnline {
+    ++_playGeneration; _resumeSeekInFlight = NO;
+    [self cancelStreamRequest]; [_player.currentItem cancelPendingSeeks];
+    self.navigationItem.prompt = nil; [_player pause]; _playButton.title = @"Play";
+    [self savePlaybackSession];
+}
 - (void)resumeOnline {
-    if (!_player.currentItem) return;
+    if (_streamRequest) return;
+    if (!_player.currentItem) {
+        if (_currentTrack && _queueIndex >= 0 && (NSUInteger)_queueIndex < [_queue count]) [self playIndex:_queueIndex];
+        return;
+    }
     ++_playGeneration;
     NSError *error = nil;
     if (![[AVAudioSession sharedInstance] setActive:YES error:&error]) { [self playbackError:error]; return; }
     [[NSNotificationCenter defaultCenter] postNotificationName:@"LMOnlineWillPlay" object:self];
-    [_player play]; _playButton.title = @"Pause";
+    if (_resumePending) {
+        _resumeGeneration = _playGeneration;
+        [self beginRestoredSeek:_player.currentItem];
+    } else [_player play];
+    _playButton.title = @"Pause";
+    [self savePlaybackSession];
 }
 - (void)previous {
     [self dismissKeyboard];
     if (!_playbackQueue) return;
     NSString *playingID = LMText([_currentTrack objectForKey:@"id"]);
-    BOOL selectedIsPlaying = _player.currentItem && _queueIndex >= 0 && (NSUInteger)_queueIndex < [_queue count] &&
+    BOOL selectedIsPlaying = (_player.currentItem || _resumePending) && _queueIndex >= 0 && (NSUInteger)_queueIndex < [_queue count] &&
         [playingID length] && [playingID isEqualToString:LMText([[_queue objectAtIndex:_queueIndex] objectForKey:@"id"])];
-    NSTimeInterval elapsed = selectedIsPlaying ? CMTimeGetSeconds(_player.currentTime) : 0;
+    NSTimeInterval elapsed = selectedIsPlaying ? (_resumePending ? _resumePosition : CMTimeGetSeconds(_player.currentTime)) : 0;
     NSInteger index = [_playbackQueue previousIndexForElapsedTime:elapsed];
     if (index < 0 || (NSUInteger)index >= [_queue count]) return;
     if (_player.currentItem && [playingID length] &&
         [playingID isEqualToString:LMText([[_queue objectAtIndex:index] objectForKey:@"id"])]) {
-        ++_playGeneration; [self cancelStreamRequest]; _queueIndex = index;
+        ++_playGeneration; _resumePending = NO; _resumeSeekInFlight = NO; _resumePosition = 0;
+        [self cancelStreamRequest]; [_player.currentItem cancelPendingSeeks]; _queueIndex = index;
         [self showQueueStatus];
         [_player seekToTime:kCMTimeZero toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
-    } else [self playIndex:index];
+    } else { if (_resumePending && index == _queueIndex) _resumePosition = 0; [self playIndex:index]; }
 }
 - (void)next { [self dismissKeyboard]; NSInteger index = [_playbackQueue nextIndexAutomatically:NO]; if (_playbackQueue && index >= 0) [self playIndex:index]; else if (_waveMode) [self loadWave]; }
 - (void)ended:(NSNotification *)notification {
@@ -646,7 +826,7 @@ static NSString *LMText(id value) {
     else if (_waveMode) [self loadWave];
     else _playButton.title = @"Play";
 }
-- (void)otherPlayback:(NSNotification *)notification { ++_playGeneration; [self cancelStreamRequest]; self.navigationItem.prompt = nil; [_player pause]; _playButton.title = @"Play"; }
+- (void)otherPlayback:(NSNotification *)notification { [self pauseOnline]; }
 - (void)interrupted:(NSNotification *)notification {
     if (![NSThread isMainThread]) { [self performSelectorOnMainThread:@selector(interrupted:) withObject:notification waitUntilDone:NO]; return; }
     if ([[[notification userInfo] objectForKey:AVAudioSessionInterruptionTypeKey] unsignedIntegerValue] == AVAudioSessionInterruptionTypeBegan) [self otherPlayback:notification];
@@ -680,6 +860,7 @@ static NSString *LMText(id value) {
         [tableView deselectRowAtIndexPath:indexPath animated:NO]; return;
     }
     if (![_resultKind isEqualToString:@"tracks"]) {
+        [self setSearchTypesVisible:NO];
         [self clearLikedPages];
         NSDictionary *item = [_results objectAtIndex:indexPath.row];
         NSUInteger generation = ++_generation;
@@ -707,6 +888,7 @@ static NSString *LMText(id value) {
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     if (_ownsOrientationNotifications) [[UIDevice currentDevice] endGeneratingDeviceOrientationNotifications];
+    _collectionMenu.delegate = nil; [_collectionMenu removeFromSuperview]; [_collectionMenu release];
     _landscapeController.controls = nil; [_landscapeController release];
     [self cancelStreamRequest];
     [_likeRequest cancel]; [_likeRequest release]; [_likedTrackIDs release];
@@ -722,7 +904,7 @@ static NSString *LMText(id value) {
     [_download cancel]; [_download release];
     _search.delegate = nil;
     [_search release]; [_message release]; [_results release]; [_queue release];
-    [_playButton release]; [_shuffleButton release]; [_currentTrack release]; [_userID release];
+    [_playButton release]; [_shuffleButton release]; [_currentTrack release]; [_userID release]; [_accountCaption release];
     [_scope release]; [_resultKind release];
     [_likedIDs release]; [_moreLikedButton release];
     [_playbackQueue release];

@@ -2,6 +2,7 @@
 #import "LMCredentials.h"
 #import "LMHTTPTransport.h"
 #import "LMTransportRules.h"
+#import "LMDiagnosticReport.h"
 #import <CommonCrypto/CommonDigest.h>
 #import <dispatch/dispatch.h>
 #include <Block.h>
@@ -23,6 +24,28 @@ static NSString *LMEscape(NSString *value) {
         else [escaped appendFormat:@"%%%02X", c];
     }
     return escaped;
+}
+
+/* Search is parsed on the main queue. Bound its JSON structure before
+ * Foundation allocates a recursive object graph on a memory-limited device. */
+static BOOL LMSearchJSONWithinLimits(NSData *data) {
+    if (![data isKindOfClass:[NSData class]] || [data length] > 1024 * 1024) return NO;
+    const unsigned char *bytes = [data bytes];
+    NSUInteger depth = 0; BOOL quoted = NO, escaped = NO;
+    for (NSUInteger i = 0; i < [data length]; i++) {
+        unsigned char c = bytes[i];
+        /* API JSON is UTF-8; raw NUL is invalid there and would let UTF-16/32
+         * syntax evade this byte-oriented nesting check. */
+        if (!c) return NO;
+        if (quoted) {
+            if (escaped) escaped = NO;
+            else if (c == '\\') escaped = YES;
+            else if (c == '"') quoted = NO;
+        } else if (c == '"') quoted = YES;
+        else if (c == '{' || c == '[') { if (++depth > 64) return NO; }
+        else if (c == '}' || c == ']') { if (!depth) return NO; depth--; }
+    }
+    return !quoted && depth == 0;
 }
 
 /* Batch track IDs are positive decimal identifiers, independent of whether
@@ -133,9 +156,12 @@ static BOOL LMValidURL(NSURL *url, BOOL authenticated) {
     [self startURL:url authenticated:authenticated json:json formBody:nil request:handle completion:completion];
 }
 + (void)startURL:(NSURL *)url authenticated:(BOOL)authenticated json:(BOOL)json formBody:(NSData *)body request:(LMAPIRequest *)handle completion:(LMAPICompletion)completion {
+    BOOL search = authenticated && [[url path] isEqualToString:@"/search"];
+    if (search) [LMDiagnosticReport recordSearchPhase:@"request-scheduled" bytes:0 items:0];
     dispatch_async(dispatch_get_main_queue(), ^{
         NSUInteger stage = [handle beginStage];
         if (!stage) return;
+        if (search) [LMDiagnosticReport recordSearchPhase:@"request-start" bytes:0 items:0];
         if (!LMValidURL(url, authenticated)) { if ([handle completeStage:stage] && completion) completion(nil, LMError(1, @"An unsafe request address was rejected.")); return; }
         NSString *token = authenticated ? [LMCredentials token] : nil;
         if (authenticated && ![token length]) { if ([handle completeStage:stage] && completion) completion(nil, LMError(2, @"Add an OAuth token first.")); return; }
@@ -152,9 +178,16 @@ static BOOL LMValidURL(NSURL *url, BOOL authenticated) {
         NSOperation *operation = [LMHTTPTransport sendRequest:request completion:^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
             (void)response;
             if (![handle completeStage:stage]) return;
+            if (search) [LMDiagnosticReport recordSearchPhase:@"response-received" bytes:[data length] items:0];
+            if (error && search) [LMDiagnosticReport recordSearchPhase:@"request-error" bytes:[data length] items:0];
             if (error) { if (completion) completion(nil, error); return; }
             if (!json) { if (completion) completion(data, nil); return; }
+            if (search) [LMDiagnosticReport recordSearchPhase:@"json-parse-start" bytes:[data length] items:0];
+            if (search && !LMSearchJSONWithinLimits(data)) {
+                if (completion) completion(nil, LMError(17, @"The search response is too large, too deeply nested or malformed.")); return;
+            }
             id envelope = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+            if (search) [LMDiagnosticReport recordSearchPhase:@"json-parsed" bytes:[data length] items:0];
             if (![envelope isKindOfClass:[NSDictionary class]]) { if (completion) completion(nil, LMError(6, @"The server returned unsupported JSON.")); return; }
             if ([envelope objectForKey:@"error"]) { if (completion) completion(nil, LMError(7, @"Yandex returned an API error. Check your access permissions and subscription.")); return; }
             id result = [envelope objectForKey:@"result"];

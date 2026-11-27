@@ -10,6 +10,7 @@
 static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString class]] ? value : @""; }
 
 @implementation LMNowPlayingController
+@synthesize initialPlaybackPosition = _initialPlaybackPosition;
 - (id<LMNowPlayingActions>)actions { return _actions; }
 - (void)setActions:(id<LMNowPlayingActions>)actions {
     if (_actions == actions) return;
@@ -46,40 +47,46 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
 - (id)initWithPlayer:(AVPlayer *)player track:(NSDictionary *)track {
     if ((self = [super init])) {
         _player = [player retain]; _track = [track copy];
-        _highlightedLine = -1; _following = YES;
+        _highlightedLine = -1; _following = NO;
     }
     return self;
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"Now Playing";
+    self.title = @"";
     self.view.backgroundColor = [UIColor whiteColor];
-    _artwork = [[UIImageView alloc] initWithFrame:CGRectMake(8, 8, 112, 112)];
+    UIView *metadata = [[[UIView alloc] initWithFrame:CGRectZero] autorelease];
+    _artwork = [[UIImageView alloc] initWithFrame:CGRectZero];
     _artwork.contentMode = UIViewContentModeScaleAspectFit;
     _artwork.image = [UIImage imageNamed:@"Assets/cover_placeholder"];
     _artwork.backgroundColor = [UIColor colorWithWhite:0.92 alpha:1];
-    [self.view addSubview:_artwork];
-    _caption = [[UILabel alloc] initWithFrame:CGRectMake(128, 8, 184, 72)];
-    _caption.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    _caption.font = [UIFont boldSystemFontOfSize:16]; _caption.numberOfLines = 3;
-    [self.view addSubview:_caption];
-    _status = [[UILabel alloc] initWithFrame:CGRectMake(128, 80, 184, 40)];
-    _status.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    _status.font = [UIFont systemFontOfSize:12]; _status.numberOfLines = 3;
-    [self.view addSubview:_status];
-    _position = [[UISlider alloc] initWithFrame:CGRectMake(8, 128, 232, 24)];
-    _position.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [metadata addSubview:_artwork];
+    _caption = [[UILabel alloc] initWithFrame:CGRectZero];
+    _caption.font = [UIFont boldSystemFontOfSize:16]; _caption.numberOfLines = 2;
+    _caption.textAlignment = NSTextAlignmentCenter;
+    [metadata addSubview:_caption];
+    _artistLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+    _artistLabel.font = [UIFont systemFontOfSize:14]; _artistLabel.numberOfLines = 2;
+    _artistLabel.textAlignment = NSTextAlignmentCenter;
+    _artistLabel.userInteractionEnabled = YES;
+    [_artistLabel addGestureRecognizer:[[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(openArtist)] autorelease]];
+    _artistLabel.isAccessibilityElement = YES;
+    [metadata addSubview:_artistLabel];
+    _status = [[UILabel alloc] initWithFrame:CGRectZero];
+    _status.font = [UIFont systemFontOfSize:12]; _status.numberOfLines = 2;
+    _status.textAlignment = NSTextAlignmentCenter;
+    [metadata addSubview:_status];
+    _position = [[UISlider alloc] initWithFrame:CGRectZero];
     _position.enabled = NO;
     [_position addTarget:self action:@selector(scrubBegin) forControlEvents:UIControlEventTouchDown];
     [_position addTarget:self action:@selector(scrubEnd) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
     [_position addTarget:self action:@selector(scrubCancel) forControlEvents:UIControlEventTouchCancel];
-    [self.view addSubview:_position];
-    _positionLabel = [[UILabel alloc] initWithFrame:CGRectMake(248, 128, 64, 24)];
-    _positionLabel.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+    [metadata addSubview:_position];
+    _positionLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     _positionLabel.font = [UIFont systemFontOfSize:12]; _positionLabel.text = @"0:00";
-    [self.view addSubview:_positionLabel];
-    _lyricsTable = [[UITableView alloc] initWithFrame:CGRectMake(0, 160, self.view.bounds.size.width, MAX(0, self.view.bounds.size.height - 160)) style:UITableViewStylePlain];
-    _lyricsTable.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [metadata addSubview:_positionLabel];
+    _lyricsTable = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
+    _lyricsTable.tableHeaderView = metadata;
     _lyricsTable.delegate = self; _lyricsTable.dataSource = self;
     [self.view addSubview:_lyricsTable];
     UIBarButtonItem *follow = [[[UIBarButtonItem alloc] initWithTitle:@"Follow" style:UIBarButtonItemStyleBordered target:self action:@selector(follow)] autorelease];
@@ -87,6 +94,26 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
     self.navigationItem.rightBarButtonItems = [NSArray arrayWithObjects:_likeButton, follow, nil];
     [self updateLikeButton];
 }
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGFloat width = self.view.bounds.size.width, height = self.view.bounds.size.height;
+    CGFloat cover = MIN(width - 32, MAX(160, height - 170));
+    _lyricsTable.frame = self.view.bounds;
+    _artwork.frame = CGRectMake((width - cover) / 2, 8, cover, cover);
+    CGFloat y = cover + 12;
+    _caption.frame = CGRectMake(8, y, width - 16, 40);
+    _artistLabel.frame = CGRectMake(8, y + 40, width - 16, 44);
+    _status.frame = CGRectMake(8, y + 84, width - 16, 32);
+    _position.frame = CGRectMake(8, y + 120, width - 88, 24);
+    _positionLabel.frame = CGRectMake(width - 72, y + 120, 64, 24);
+    CGFloat lyricsY = y + 150;
+    UIView *metadata = _lyricsTable.tableHeaderView;
+    if (metadata.frame.size.width != width || metadata.frame.size.height != lyricsY) {
+        metadata.frame = CGRectMake(0, 0, width, lyricsY);
+        _lyricsTable.tableHeaderView = metadata;
+    }
+}
+- (void)openArtist { [_actions showArtistsForTrack:_track]; }
 - (void)trackChanged:(NSNotification *)notification {
     id track = notification.object;
     if (![track isKindOfClass:[NSDictionary class]]) return;
@@ -96,10 +123,25 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
 }
 - (void)loadContent {
     NSUInteger generation = ++_generation;
-    _highlightedLine = -1; _following = YES;
+    _highlightedLine = -1; _following = NO;
     [_lines release]; _lines = nil;
+    [_lyricsTable setContentOffset:CGPointZero animated:NO];
     [_lyricsTable reloadData]; _artwork.image = [UIImage imageNamed:@"Assets/cover_placeholder"];
     _caption.text = LMNowText([_track objectForKey:@"title"]);
+    NSMutableArray *names = [NSMutableArray array];
+    BOOL canOpen = NO;
+    id artists = [_track objectForKey:@"artists"];
+    if ([artists isKindOfClass:[NSArray class]]) for (id artist in artists) {
+        if (![artist isKindOfClass:[NSDictionary class]]) continue;
+        NSString *name = LMNowText([artist objectForKey:@"name"]);
+        if ([name length]) [names addObject:name];
+        id artistID = [artist objectForKey:@"id"];
+        if (([artistID isKindOfClass:[NSString class]] && [artistID length]) || [artistID isKindOfClass:[NSNumber class]]) canOpen = YES;
+    }
+    _artistLabel.text = [names count] ? [names componentsJoinedByString:@", "] : LMNowText([_track objectForKey:@"artist"]);
+    _artistLabel.userInteractionEnabled = canOpen && _actions;
+    _artistLabel.textColor = _artistLabel.userInteractionEnabled ? [UIColor colorWithRed:0 green:0.4 blue:0.9 alpha:1] : [UIColor darkGrayColor];
+    _artistLabel.accessibilityTraits = _artistLabel.userInteractionEnabled ? UIAccessibilityTraitButton : UIAccessibilityTraitStaticText;
     _status.text = @"Loading lyrics…";
     id rawID = [_track objectForKey:@"id"];
     NSString *trackID = [rawID isKindOfClass:[NSString class]] ? rawID : ([rawID isKindOfClass:[NSNumber class]] ? [rawID stringValue] : nil);
@@ -127,7 +169,7 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
             NSDictionary *options = [NSDictionary dictionaryWithObjectsAndKeys:
                 (id)kCFBooleanTrue, (id)kCGImageSourceCreateThumbnailFromImageAlways,
                 (id)kCFBooleanTrue, (id)kCGImageSourceCreateThumbnailWithTransform,
-                [NSNumber numberWithInt:200], (id)kCGImageSourceThumbnailMaxPixelSize, nil];
+                [NSNumber numberWithInt:288], (id)kCGImageSourceThumbnailMaxPixelSize, nil];
             CGImageRef image = CGImageSourceCreateThumbnailAtIndex(source, 0, (CFDictionaryRef)options);
             if (image) { _artwork.image = [UIImage imageWithCGImage:image]; CGImageRelease(image); }
             CFRelease(source);
@@ -147,6 +189,7 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
     if (_actions) [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(likeStateChanged:) name:@"LMLikeStateChanged" object:_actions];
     [_actions refreshLikeState];
     [self updateLikeButton];
+    [self updatePosition:CMTimeGetSeconds(_player.currentTime)];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(trackChanged:) name:@"LMNowPlayingChanged" object:nil];
     [[NSNotificationCenter defaultCenter] postNotificationName:@"LMRequestNowPlaying" object:self];
     if (!_timeObserver) {
@@ -169,8 +212,9 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
 - (void)scrubCancel { _seeking = NO; }
 - (void)scrubEnd { _seeking = NO; [_player seekToTime:CMTimeMakeWithSeconds(_position.value, 600)]; }
 - (void)updatePosition:(double)seconds {
-    if (!isfinite(seconds)) return;
     AVPlayerItem *item = _player.currentItem;
+    if (!item) seconds = _initialPlaybackPosition;
+    if (!isfinite(seconds)) return;
     double duration = item ? CMTimeGetSeconds(item.duration) : NAN;
     _position.enabled = isfinite(duration) && duration > 0;
     if (_position.enabled) _position.maximumValue = (float)duration;
@@ -211,7 +255,7 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [self removeTimer];
     _lyricsTable.delegate = nil; _lyricsTable.dataSource = nil;
-    [_player release]; [_track release]; [_artwork release]; [_caption release];
+    [_player release]; [_track release]; [_artwork release]; [_caption release]; [_artistLabel release];
     [_status release]; [_lyricsTable release]; [_lines release];
     [_position release]; [_positionLabel release]; [_likeButton release];
     [super dealloc];

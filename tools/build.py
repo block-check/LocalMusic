@@ -14,6 +14,7 @@ import zipfile
 from signing import sign_app
 
 ROOT = Path(__file__).resolve().parents[1]
+from mbedtls_config import config_flags, require_library, sha256 as tls_sha256, HEADER as TLS_CONFIG_HEADER
 
 
 def tool(name, default):
@@ -63,6 +64,11 @@ def main():
     for required in [tls_include / 'mbedtls/ssl.h', tls_library, ROOT / 'App/cacert.pem']:
         if not required.is_file():
             errors.append('Missing TLS dependency: ' + str(required))
+    if tls_library.is_file():
+        try:
+            require_library(tls_library, 'armv7-apple-ios6.0')
+        except RuntimeError as exc:
+            errors.append(str(exc))
     if errors:
         print('\n'.join(errors), file=sys.stderr)
         return 2
@@ -88,7 +94,7 @@ def main():
         obj = out / (source.stem + '.o')
         run([resolved['CLANG'], '-target', 'armv7-apple-ios6.0', '-isysroot', sdk,
              '-mthumb', '-fno-objc-arc', '-fblocks', '-Os', '-Wall', '-Wextra',
-             '-DMBEDTLS_PLATFORM_MS_TIME_ALT', '-DLM_ENABLE_LOCAL_LIBRARY=' + str(int(args.local_library)), '-I', tls_include,
+             '-DMBEDTLS_PLATFORM_MS_TIME_ALT', *config_flags(), '-DLM_ENABLE_LOCAL_LIBRARY=' + str(int(args.local_library)), '-I', tls_include,
              '-I', ROOT / 'App', '-c', source, '-o', obj])
         objects.append(obj)
     if not objects:
@@ -134,6 +140,7 @@ def main():
     manifest = {'ipa_sha256': hashlib.sha256(ipa.read_bytes()).hexdigest(),
                 'source_sha256': inputs,
                 'mbedtls_sha256': hashlib.sha256(tls_library.read_bytes()).hexdigest(),
+                'mbedtls_config_sha256': tls_sha256(TLS_CONFIG_HEADER),
                 'target': 'armv7-apple-ios6.0',
                 'profile_instrumentation': args.profile,
                 'local_library': args.local_library,

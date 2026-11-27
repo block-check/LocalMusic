@@ -19,6 +19,38 @@
     return self;
 }
 
+- (NSDictionary *)sessionState {
+    return [NSDictionary dictionaryWithObjectsAndKeys:@1, @"version",
+        [NSNumber numberWithInteger:_currentIndex], @"index",
+        [NSNumber numberWithUnsignedInteger:_position], @"position",
+        [NSNumber numberWithBool:_shuffled], @"shuffle",
+        [NSNumber numberWithInteger:_repeatMode], @"repeat",
+        [[_order copy] autorelease], @"order", nil];
+}
+- (id)initWithTracks:(NSArray *)tracks sessionState:(NSDictionary *)state {
+    if (![tracks isKindOfClass:[NSArray class]] || ![tracks count] || [tracks count] > 1000 || ![state isKindOfClass:[NSDictionary class]]) { [self release]; return nil; }
+    for (NSString *key in [NSArray arrayWithObjects:@"version", @"index", @"position", @"shuffle", @"repeat", nil]) {
+        id value = [state objectForKey:key];
+        if (![value isKindOfClass:[NSNumber class]] || !isfinite([value doubleValue]) || [value doubleValue] != (double)[value integerValue]) { [self release]; return nil; }
+    }
+    NSInteger index = [[state objectForKey:@"index"] integerValue], position = [[state objectForKey:@"position"] integerValue];
+    NSInteger repeat = [[state objectForKey:@"repeat"] integerValue], shuffle = [[state objectForKey:@"shuffle"] integerValue];
+    NSArray *order = [state objectForKey:@"order"];
+    if ([[state objectForKey:@"version"] integerValue] != 1 || index < 0 || (NSUInteger)index >= [tracks count] || position < 0 || (NSUInteger)position >= [tracks count] || repeat < LMRepeatOff || repeat > LMRepeatAll || (shuffle != 0 && shuffle != 1) || ![order isKindOfClass:[NSArray class]] || [order count] != [tracks count]) { [self release]; return nil; }
+    NSMutableIndexSet *seen = [NSMutableIndexSet indexSet];
+    for (NSUInteger i = 0; i < [order count]; i++) {
+        id value = [order objectAtIndex:i]; NSInteger item = [value isKindOfClass:[NSNumber class]] ? [value integerValue] : -1;
+        if (item < 0 || (NSUInteger)item >= [tracks count] || [value doubleValue] != (double)item || [seen containsIndex:(NSUInteger)item] || (!shuffle && item != (NSInteger)i)) { [self release]; return nil; }
+        [seen addIndex:(NSUInteger)item];
+    }
+    if ([[order objectAtIndex:(NSUInteger)position] integerValue] != index) { [self release]; return nil; }
+    if ((self = [self initWithTracks:tracks startIndex:index])) {
+        [_order release]; _order = [order mutableCopy]; _position = (NSUInteger)position;
+        _shuffled = (BOOL)shuffle; _repeatMode = (LMRepeatMode)repeat;
+    }
+    return self;
+}
+
 - (void)setRepeatMode:(LMRepeatMode)mode {
     _repeatMode = mode >= LMRepeatOff && mode <= LMRepeatAll ? mode : LMRepeatOff;
 }

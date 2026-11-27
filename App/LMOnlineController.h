@@ -2,12 +2,13 @@
 #import <AVFoundation/AVFoundation.h>
 #import "LMLandscapePlayerController.h"
 #import "LMNowPlayingController.h"
+#import "LMCollectionMenu.h"
 @class LMFileDownload;
 @class LMStreamProxy;
 @class LMPlaybackQueue;
 @class LMAPIRequest;
 
-@interface LMOnlineController : UITableViewController <UISearchBarDelegate, UIAlertViewDelegate, UIActionSheetDelegate, UIGestureRecognizerDelegate, LMLandscapePlayerControls, LMNowPlayingActions> {
+@interface LMOnlineController : UITableViewController <UISearchBarDelegate, UIAlertViewDelegate, UIActionSheetDelegate, UIGestureRecognizerDelegate, LMLandscapePlayerControls, LMNowPlayingActions, LMCollectionMenuDelegate> {
     NSArray *_results;
     NSArray *_queue;
     NSInteger _queueIndex;
@@ -20,6 +21,10 @@
     UIBarButtonItem *_shuffleButton;
     NSDictionary *_currentTrack;
     NSString *_userID;
+    NSString *_accountCaption;
+    BOOL _restorePlayerOnAppear, _resumePending, _resumeSeekInFlight;
+    NSTimeInterval _resumePosition;
+    NSUInteger _resumeGeneration;
     LMFileDownload *_download;
     LMStreamProxy *_proxy;
     UISegmentedControl *_scope;
@@ -33,6 +38,7 @@
     LMAPIRequest *_streamRequest;
     NSString *_queueOrigin;
     UIActionSheet *_activeMenu;
+    LMCollectionMenu *_collectionMenu;
     UITapGestureRecognizer *_menuDismissTap;
     LMLandscapePlayerController *_landscapeController;
     BOOL _landscapeSuppressed, _ownsOrientationNotifications;

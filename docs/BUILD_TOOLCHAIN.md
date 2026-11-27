@@ -158,3 +158,38 @@ CLI также не проверяют UIKit, AVAudioPlayer/AVPlayer, аудио
 зависимости от UIKit. Линкер предупреждает о deprecated target iOS 6.0;
 fixture callbacks содержат неиспользуемые параметры. Ошибок компиляции/линковки
 нет. Ни один из семи CLI пока не запускался на iOS.
+
+Конфигурация mbedTLS теперь общая для всех архивов и потребителей:
+`App/mbedtls_user_config.h`, подключаемая через
+`-DMBEDTLS_USER_CONFIG_FILE="mbedtls_user_config.h"` и include path `App`.
+Она включает `MBEDTLS_THREADING_C` и `MBEDTLS_THREADING_PTHREAD`; TLS1.3 и PSA
+сохранены и проверяются compile-time guard. Это необходимо даже для независимых
+TLS-контекстов в разных потоках, как указано в
+[исходной конфигурации Mbed TLS 3.6.8](https://github.com/Mbed-TLS/mbedtls/blob/mbedtls-3.6.8/include/mbedtls/mbedtls_config.h#L1889).
+Сам transport дополнительно выполняет первый `psa_crypto_init` через
+`pthread_once` и не освобождает глобальное PSA-состояние между запросами.
+Одного once-init без mutex поддержки библиотеки недостаточно.
+
+`tools/mbedtls_config.py` выдаёт одинаковые compiler argv flags для ARM archive,
+Linux archive, приложения, analyzer, crypto CLI и transport integration runner.
+Pthread меняет размеры публичных context structs: нельзя смешивать новый архив
+со старыми заголовками/defines или наоборот. Старые executables должны быть
+пересобраны. Обе версии библиотеки создаются максимум двумя compile workers,
+под файловой блокировкой и с атомарной заменой готового архива. Manifest рядом
+с `.a` содержит hashes user config, всех C/header inputs, compiler binary,
+flags, upstream archive и готовой библиотеки. Cache инвалидируется при изменении
+любого из этих inputs; app/crypto builders отвергают stale/mismatched архив.
+`python3 -m unittest discover -s tests -p test_mbedtls_config.py -v` проверяет
+шесть сценариев invalidation/ABI gate без изменения настоящего toolchain.
+
+Проверены все271 upstream C/header файла: совпадают с pinned release archive;
+third-party исходники не патчились. Общий config SHA256:
+`be92d6a78bff25aaa7a300e16de596237512e8f82ec160d33e5f85fc9fed3f62`.
+Threaded ARM archive SHA256:
+`3d602f5ab5017ec1f12d9525207babdf843f6ba174e635945dc28629bfcd519b`;
+Linux archive SHA256:
+`10026cd1f4d5ec6a23d3bb164a05099092326d07e7da185f949e7a2c1be052ff`.
+Host TLS integration прошла89 checks, включая64 concurrent requests в четырёх
+холодных процессах. Это host regression evidence, не проверка на iPhone.
+Crypto CLI пересобран с тем же ARM archive/config; его новый manifest явно
+содержит статус BUILT_NOT_RUN_ON_IOS. Новых emulator/device запусков не было.

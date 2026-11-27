@@ -5,12 +5,15 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <errno.h>
+#include <math.h>
 #ifdef __APPLE__
+#include <mach/mach.h>
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
 #endif
 static NSString *ReportPath;
 static NSString *BuildIdentifier;
+static NSMutableArray *SearchTrace;
 static NSUncaughtExceptionHandler *PreviousHandler;
 static volatile sig_atomic_t Reporting;
 
@@ -25,13 +28,55 @@ static NSString *SafeHex(id value) {
     NSString *digits=[value substringFromIndex:2];
     return [digits rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefABCDEF"] invertedSet]].location==NSNotFound ? value : nil;
 }
-static NSString *OwnPath(void) {
+static NSString *OwnFilePath(NSString *name) {
     NSArray *paths=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES);
-    return [paths count] ? [[paths objectAtIndex:0] stringByAppendingPathComponent:@"own-exception.json"] : nil;
+    return [paths count] ? [[paths objectAtIndex:0] stringByAppendingPathComponent:name] : nil;
 }
+static NSString *OwnPath(void) { return OwnFilePath(@"own-exception.json"); }
 static NSError *ReadError(NSInteger code) {
     return [NSError errorWithDomain:@"LocalMusic.Diagnostics" code:code userInfo:
         [NSDictionary dictionaryWithObject:@"The saved report could not be read. You can delete it." forKey:NSLocalizedDescriptionKey]];
+}
+static NSString *SearchPhase(id phase) {
+    if (![phase isKindOfClass:[NSString class]] || [phase length]>40) return nil;
+    for (NSString *fixed in [NSArray arrayWithObjects:@"ui-submit",@"request-scheduled",@"request-start",@"response-received",@"json-parse-start",@"json-parsed",@"search-completion",@"render-start",@"render-complete",@"request-error",nil])
+        if ([fixed isEqualToString:phase]) return fixed;
+    return nil;
+}
+static BOOL SearchCount(id value, unsigned long long maximum, unsigned long long *result) {
+    if (![value isKindOfClass:[NSNumber class]]) return NO;
+    double number=[value doubleValue];
+    if (!isfinite(number) || number<0 || number>(double)maximum) return NO;
+    unsigned long long integer=[value unsignedLongLongValue];
+    if ((double)integer!=number) return NO;
+    *result=integer; return YES;
+}
+static unsigned long long OwnResidentBytes(void) {
+#ifdef __APPLE__
+    struct task_basic_info info; mach_msg_type_number_t count=TASK_BASIC_INFO_COUNT;
+    if (task_info(mach_task_self(),TASK_BASIC_INFO,(task_info_t)&info,&count)==KERN_SUCCESS)
+        return MIN((unsigned long long)info.resident_size,4294967296ULL);
+#endif
+    return 0; /* Unavailable, not a zero-memory claim. */
+}
+static NSData *ReadOwnData(NSString *path, NSUInteger maximum, NSError **error) {
+    if (error) *error=nil;
+    if (!path) { if(error) *error=ReadError(1); return nil; }
+    int fd=open([path fileSystemRepresentation],O_RDONLY|O_NOFOLLOW|O_NONBLOCK);
+    if(fd<0) { if(error && errno!=ENOENT) *error=ReadError(errno); return nil; }
+    struct stat st; BOOL valid=fstat(fd,&st)==0 && S_ISREG(st.st_mode) && st.st_size>0 && (unsigned long long)st.st_size<=maximum;
+    NSMutableData *data=[NSMutableData data]; unsigned char bytes[1024];
+    while(valid) {
+        ssize_t count=read(fd,bytes,sizeof(bytes));
+        if(count<0 && errno==EINTR) continue;
+        if(count<0) { valid=NO; break; }
+        if(!count) break;
+        if([data length]+(NSUInteger)count>maximum) { valid=NO; break; }
+        [data appendBytes:bytes length:(NSUInteger)count];
+    }
+    close(fd);
+    if(!valid) { if(error) *error=ReadError(2); return nil; }
+    return data;
 }
 /* Bound JSON nesting before invoking older Foundation parsers on an own file. */
 static BOOL BoundedJSON(NSData *data) {
@@ -154,31 +199,77 @@ static void Capture(NSException *exception) {
         return [text lengthOfBytesUsingEncoding:NSUTF8StringEncoding]<=16384 ? text : nil;
     } @catch (NSException *ignored) { (void)ignored; return nil; }
 }
++ (void)recordSearchPhase:(NSString *)phase bytes:(NSUInteger)bytes items:(NSUInteger)items {
+    NSString *fixed=SearchPhase(phase); if(!fixed) return;
+    @synchronized(self) {
+        @try {
+            if ([fixed isEqualToString:@"ui-submit"]) { [SearchTrace release]; SearchTrace=[[NSMutableArray alloc] init]; }
+            if (!SearchTrace) return; /* Preserve the previous launch until a new search. */
+            if ([SearchTrace count]>=24) [SearchTrace removeObjectAtIndex:0];
+            [SearchTrace addObject:[NSDictionary dictionaryWithObjectsAndKeys:fixed,@"phase",
+                [NSNumber numberWithUnsignedLongLong:MIN((unsigned long long)bytes,104857600ULL)],@"bytes",
+                [NSNumber numberWithUnsignedLongLong:MIN((unsigned long long)items,1000000ULL)],@"items",
+                [NSNumber numberWithUnsignedLongLong:OwnResidentBytes()],@"rss_bytes",nil]];
+            NSDictionary *trace=[NSDictionary dictionaryWithObjectsAndKeys:@1,@"schema",@"own_search_trace",@"kind",SafeBuild(BuildIdentifier),@"build",SearchTrace,@"events",nil];
+            NSData *data=[NSJSONSerialization dataWithJSONObject:trace options:0 error:NULL];
+            NSString *path=OwnFilePath(@"own-search-trace.json");
+            if (path && [data length] && [data length]<=4096 && [data writeToFile:path options:NSDataWritingAtomic error:NULL]) {
+#ifdef __APPLE__
+                [[NSFileManager defaultManager] setAttributes:[NSDictionary dictionaryWithObjectsAndKeys:NSFileProtectionCompleteUntilFirstUserAuthentication,NSFileProtectionKey,[NSNumber numberWithUnsignedInt:0600],NSFilePosixPermissions,nil] ofItemAtPath:path error:NULL];
+#endif
+            }
+        } @catch(NSException *ignored) { (void)ignored; } /* Diagnostics must not break search. */
+    }
+}
++ (NSString *)textForSearchTraceData:(NSData *)data {
+    if (![data isKindOfClass:[NSData class]] || ![data length] || [data length]>4096 || !BoundedJSON(data)) return nil;
+    @try {
+        id value=[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+        if (![value isKindOfClass:[NSDictionary class]] || ![[value objectForKey:@"schema"] isEqual:@1] || ![[value objectForKey:@"kind"] isEqual:@"own_search_trace"]) return nil;
+        id events=[value objectForKey:@"events"];
+        if (![events isKindOfClass:[NSArray class]] || ![events count] || [events count]>24) return nil;
+        NSMutableString *text=[NSMutableString stringWithFormat:@"LocalMusic search trace\nBuild: %@\n",SafeBuild([value objectForKey:@"build"])];
+        NSUInteger index=0;
+        for (id event in events) {
+            if (![event isKindOfClass:[NSDictionary class]]) return nil;
+            NSString *phase=SearchPhase([event objectForKey:@"phase"]);
+            unsigned long long bytes=0,items=0,rss=0;
+            if (!phase || !SearchCount([event objectForKey:@"bytes"],104857600ULL,&bytes) || !SearchCount([event objectForKey:@"items"],1000000ULL,&items) || !SearchCount([event objectForKey:@"rss_bytes"],4294967296ULL,&rss)) return nil;
+            [text appendFormat:@"%02lu %@ bytes=%llu items=%llu rss_bytes=%@\n",(unsigned long)index++,phase,bytes,items,rss ? [NSString stringWithFormat:@"%llu",rss] : @"unavailable"];
+        }
+        [text appendString:@"Latest 24 stages at most. Zero counts may mean unavailable. RSS is sampled, not peak memory.\nA last stage does not prove a crash cause. Native faults, jetsam and watchdog exits are not captured.\n"];
+        return text;
+    } @catch(NSException *ignored) { (void)ignored; return nil; }
+}
 + (NSString *)savedReportTextWithError:(NSError **)error {
     if (error) *error=nil;
-    NSString *path=OwnPath(); if(!path) { if(error) *error=ReadError(1); return nil; }
-    int fd=open([path fileSystemRepresentation],O_RDONLY|O_NOFOLLOW);
-    if(fd<0) { if(error && errno!=ENOENT) *error=ReadError(errno); return nil; }
-    struct stat st; BOOL valid=fstat(fd,&st)==0 && S_ISREG(st.st_mode) && st.st_size>0 && st.st_size<=16384;
-    NSMutableData *data=[NSMutableData data]; unsigned char bytes[1024];
-    while(valid) {
-        ssize_t count=read(fd,bytes,sizeof(bytes));
-        if(count<0 && errno==EINTR) continue;
-        if(count<0) { valid=NO; break; }
-        if(!count) break;
-        if([data length]+(NSUInteger)count>16384) { valid=NO; break; }
-        [data appendBytes:bytes length:(NSUInteger)count];
-    }
-    close(fd);
-    NSString *text=valid ? [self textForReportData:data] : nil;
-    if(!text && error) *error=ReadError(2);
-    return text;
+    NSError *exceptionError=nil,*traceError=nil;
+    NSData *exceptionData=ReadOwnData(OwnPath(),16384,&exceptionError);
+    NSData *traceData=ReadOwnData(OwnFilePath(@"own-search-trace.json"),4096,&traceError);
+    NSString *exception=exceptionData ? [self textForReportData:exceptionData] : nil;
+    NSString *trace=traceData ? [self textForSearchTraceData:traceData] : nil;
+    if(exceptionData && !exception) exceptionError=ReadError(2);
+    if(traceData && !trace) traceError=ReadError(2);
+    if(error) *error=exceptionError ?: traceError;
+    if (!exception && !trace) return nil;
+    NSMutableArray *parts=[NSMutableArray array];
+    if(exception) [parts addObject:exception];
+    if(trace) [parts addObject:trace];
+    if(exceptionError || traceError) [parts addObject:@"Another saved diagnostic file could not be read. You can delete it."];
+    return [parts componentsJoinedByString:@"\n---\n\n"];
 }
 + (BOOL)deleteSavedReportWithError:(NSError **)error {
     if(error) *error=nil;
-    NSString *path=OwnPath();
-    if(path && (unlink([path fileSystemRepresentation])==0 || errno==ENOENT)) return YES;
-    if(error) *error=[NSError errorWithDomain:@"LocalMusic.Diagnostics" code:3 userInfo:[NSDictionary dictionaryWithObject:@"The saved report could not be deleted." forKey:NSLocalizedDescriptionKey]];
+    @synchronized(self) {
+        BOOL removed=YES;
+        for(NSString *name in [NSArray arrayWithObjects:@"own-exception.json",@"own-search-trace.json",nil]) {
+            NSString *path=OwnFilePath(name);
+            if(!path || (unlink([path fileSystemRepresentation])!=0 && errno!=ENOENT)) removed=NO;
+        }
+        [SearchTrace release]; SearchTrace=nil; /* Pending callbacks cannot recreate a deleted trace. */
+        if(removed) return YES;
+    }
+    if(error) *error=[NSError errorWithDomain:@"LocalMusic.Diagnostics" code:3 userInfo:[NSDictionary dictionaryWithObject:@"The saved diagnostics could not be deleted." forKey:NSLocalizedDescriptionKey]];
     return NO;
 }
 + (BOOL)installInDirectory:(NSString *)directory buildIdentifier:(NSString *)buildIdentifier {

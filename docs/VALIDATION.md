@@ -1,4 +1,4 @@
-# Проверка LocalMusic 0.2.3
+# Проверка LocalMusic 0.2.4
 
 Проверки выполнены в Ubuntu 24.04 x86_64 / Lima. Локальные проверки сами по себе не подтверждают запуск
 на iPhone. Пользователь отдельно подтвердил вход и воспроизведение 0.2.2. Исходный клиент не исполнялся, личные токены не использовались.
@@ -11,21 +11,22 @@
 
 | Suite | Результат | Что исполняется |
 |---|---|---|
-| Python unittest | 55 тестов прошли | ZIP/Mach-O/ObjC metadata, ARM/Thumb, подписи, импорт PNG, ресурсные отчёты; два теста запускают C harness |
+| Python unittest | 62 теста прошли | ZIP/Mach-O/ObjC metadata, ARM/Thumb, подписи, импорт PNG, ресурсные отчёты; два теста запускают C harness |
 | HTTP rules C harness | 36 проверок прошли | Production Range/request/capability validators |
 | Transport rules C harness | 61 проверка прошла | Production числа, домены, framing и размеры |
-| API contract | 158 проверок прошли | Production API-клиент, JSON/XML/URL/MD5, фикстуры сети |
+| API contract | 165 проверок прошли | Production API-клиент, JSON/XML/URL/MD5, фикстуры сети |
 | Credentials contract | 30 проверок прошли | Production Keychain-вызовы с тестовым SecItem backend |
 | Device OAuth | 103 проверки прошли | Production state machine: interval, pending, slowdown, expiry, cancellation; фикстуры учётки |
-| Diagnostics contract | 56 проверок прошли | Ограниченный собственный NSException-отчёт, очистка и безопасное чтение |
-| Content contract | 93 проверки прошли | Production LRC/TEXT/cover/signature/client, фикстуры сети |
+| Diagnostics contract | 103 проверки прошли | Ограниченный собственный NSException-отчёт, очистка и безопасное чтение |
+| Content contract | 113 проверок прошли | Production LRC/TEXT/cover/signature/client, фикстуры сети |
 | Catalog contract | 47 проверок прошли | Production album/artist/playlist/wave normalization |
 | Queue contract | 4811 проверок прошли | Production repeat/shuffle, включая 100 повторных циклов |
+| Playback session | 53 проверки прошли | Реальный временный filesystem, account binding, roundtrip и порядок shuffle, повреждённые plist, symlink |
 | Download contract | 44 проверки прошли | Production downloader, настоящий временный filesystem |
 | Audio coordinator | 24 проверки прошли | Production notifications/remote routing и владение owner |
 | Library index | 49 проверок прошли | Production index/filter на настоящих файлах и symlink |
 | Proxy integration | 172 проверки прошли | Production loopback server с TCP, фикстура HTTPS upstream |
-| Transport integration | 80 проверок прошли | Production mbedTLS/HTTP с настоящим локальным TLS-сервером |
+| Transport integration | 89 проверок прошли | Production mbedTLS/HTTP с локальным TLS-сервером, включая 64 cold/concurrent запроса |
 | Profile collector (отдельный дополнительный прогон) | 8 тестов прошли | FakeQMP: bounded pull, getrange, старые отчёты и сохранение ошибок; гостевая iOS не используется |
 
 Количество проверок не является процентом покрытия: несколько тысяч queue
@@ -34,10 +35,10 @@ assertions относятся к повторению shuffle. Неподдер�
 
 ## Статический анализ
 
-Все **21 актуальный Objective-C файл** 0.2.3 прошли Clang analyzer против
+Все **23 актуальных Objective-C файла** 0.2.4 прошли Clang analyzer против
 SDK6.1 без диагностик. SHA256 соответствуют исходникам итоговой сборки.
 Результат: `build/analyzer/verified-report.json`; предыдущий отчёт сохранён.
-ARMv7-сборка, CodeDirectory SHA1/SHA256 (177 страниц), собственные Keychain
+ARMv7-сборка, CodeDirectory SHA1/SHA256 (191 страниц), собственные Keychain
 entitlements и их readback проверены. UIKit-компиляция завершилась с `-Werror`.
 
 Воспроизведение для этой x86_64 VM: `python3 tools/analyze.py --timeout 240`.
@@ -128,3 +129,44 @@ Like/Unlike и валидация revision, нормализация Liked Album
 телефоне. Причина вылета поиска `lil peep` не установлена; NSException-диагностика
 не ловит Jetsam или native signals. Клавиатура не менялась. Полный паритет,
 ресурсные замеры и автоматическое тестирование UIKit не заявляются.
+
+## Итоговая сборка 0.2.4
+
+IPA: `build/releases/LocalMusic-0.2.4.ipa`, версия 0.2.4 / build 6,
+759719 байт. SHA256:
+`7e8b33b0a520e9b74aa21da4a1c8f3a07f03575c4b92059f0a3d426c2d3fc286`.
+Проверены ARMv7/iOS6, entitlement readback, CodeDirectory SHA1/SHA256
+(191 страниц), совпадение executable в ZIP и всех source SHA manifest.
+Обычная сборка без profile/local-library. ARM mbedTLS SHA256:
+`3d602f5ab5017ec1f12d9525207babdf843f6ba174e635945dc28629bfcd519b`.
+
+На локальном стенде действительно воспроизведён native SIGSEGV в PSA crypto
+при параллельных TLS-запросах. Исправлены общие threading flags, ABI библиотек
+и потребителей и однократная PSA-инициализация. TLS1.3 сохранён. Регрессия:
+89 TLS-проверок, включая 64 cold/concurrent запроса, без ошибок.
+Причина конкретного вылета телефона не считается доказанной этим стендом.
+Доказательства и конфигурация: `TLS_THREADING.md`, `BUILD_TOOLCHAIN.md`.
+
+Кэш и account boundary: Content113; постоянная metadata session и точный
+shuffle-порядок: Session53 и Queue4811. Search API165; диагностика103;
+Python62 (включая C-модель закрытия landscape и 6 ABI/cache-проверок).
+Поведение UIKit, Done, обложек, реального Search и seek после восстановления
+нужно подтвердить на iPhone. Сигналы и Jetsam не перехватываются; новая bounded
+Search trace сохраняет этапы/bytes/items/RSS без запроса и токена.
+
+Особенности: восстановление на паузе, явный Play получает свежую media-ссылку;
+checkpoint пишется при pause/background/переключениях, без постоянных записей
+на диск. Кэш обложки/lyrics живёт в памяти; после relaunch картинка загружается
+заново. Источники: `PLAYBACK_SESSION.md`, `PLAYER_CACHE.md`, `DIAGNOSTICS.md`.
+
+При итоговом запуске `tools/test_all.py` все несетевые suite прошли, но sandbox
+запретил даже `socket()` (`EPERM`), поэтому proxy-suite не смог создать стенд.
+Этот неуспешный запуск сохранён в `build/release-0.2.4-tests.log`; он не объявляется
+PASS. Сетевые proxy/TLS suite повторены отдельно с разрешённым loopback в
+`build/release-0.2.4-network-tests.log`. Реальные токены и внешние серверы не нужны.
+
+Итог: 23/23 актуальных Objective-C source SHA совпали с чистым полным анализом.
+Повтор сетевых suite: Proxy172/0, TLS89/0. Остальные suite полного прогона
+прошли до запрета socket, включая Session53/0; суммарная квитанция сохранена
+в `build/releases/LocalMusic-0.2.4.validation.json`. Новая сборка на iPhone
+этим не считается проверенной.

@@ -14,7 +14,7 @@
     [self.view addSubview:_reportView];
     _copyButton=[[UIBarButtonItem alloc] initWithTitle:@"Copy" style:UIBarButtonItemStyleBordered target:self action:@selector(copyReport)];
     self.navigationItem.rightBarButtonItem=_copyButton;
-    _deleteButton=[[UIBarButtonItem alloc] initWithTitle:@"Delete Report" style:UIBarButtonItemStyleBordered target:self action:@selector(deleteReport)];
+    _deleteButton=[[UIBarButtonItem alloc] initWithTitle:@"Delete Reports" style:UIBarButtonItemStyleBordered target:self action:@selector(deleteReport)];
     self.toolbarItems=[NSArray arrayWithObject:_deleteButton];
 }
 - (void)viewWillAppear:(BOOL)animated {
@@ -30,7 +30,7 @@
 - (void)reloadReport {
     NSError *error=nil;
     [_reportText release]; _reportText=[[LMDiagnosticReport savedReportTextWithError:&error] copy];
-    _reportView.text=_reportText ?: (error ? [error localizedDescription] : @"No captured Objective-C exception.\n\nSystem terminations, watchdog exits, signals and jetsam are not captured. A missing report does not mean no crash occurred.");
+    _reportView.text=_reportText ?: (error ? [error localizedDescription] : @"No saved exception or search trace.\n\nTry Search, then reopen Diagnostics. Search stages contain only numeric counts and memory, never your query.\n\nNative faults, watchdog exits and jetsam are not captured. A missing report does not mean no crash occurred.");
     _copyButton.enabled=_reportText!=nil;
     _deleteButton.enabled=_reportText!=nil || error!=nil;
     self.navigationItem.prompt=nil;
@@ -43,7 +43,7 @@
 - (void)deleteReport {
     NSError *error=nil;
     if (![LMDiagnosticReport deleteSavedReportWithError:&error]) {
-        UIAlertView *alert=[[[UIAlertView alloc] initWithTitle:@"Unable to Delete Report" message:[error localizedDescription] delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] autorelease];
+        UIAlertView *alert=[[[UIAlertView alloc] initWithTitle:@"Unable to Delete Reports" message:[error localizedDescription] delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] autorelease];
         [alert show]; return;
     }
     [self reloadReport];

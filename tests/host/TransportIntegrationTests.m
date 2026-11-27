@@ -52,13 +52,38 @@ static double Now(void) { struct timeval t; gettimeofday(&t, NULL); return t.tv_
 }
 @end
 
+static int ConcurrentTLSScenario(void) {
+    NSObject *monitor=[NSObject new];
+    __block NSUInteger successes=0,errors=0;
+    double started=Now();
+    for (NSUInteger round=0;round<4;round++) {
+        NSMutableArray *operations=[NSMutableArray array];
+        for (NSUInteger i=0;i<4;i++) {
+            NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:[NSURL URLWithString:[NSString stringWithFormat:@"https://api.music.yandex.net/length?stress=%lu-%lu",(unsigned long)round,(unsigned long)i]]];
+            if (i>=2) [NSURLProtocol setProperty:[NSNumber numberWithBool:YES] forKey:@"LocalMusic.PlaybackPreparation" inRequest:request];
+            NSOperation *operation=[LMHTTPTransport sendRequest:request completion:^(NSData *data,NSHTTPURLResponse *response,NSError *error) {
+                @synchronized(monitor) { if (!error && response.statusCode==200 && data.length==5) successes++; else errors++; }
+            }];
+            [operations addObject:operation];
+        }
+        for (NSOperation *operation in operations) [operation waitUntilFinished];
+    }
+    NSDictionary *report=[NSDictionary dictionaryWithObjectsAndKeys:[NSNumber numberWithUnsignedInteger:successes],@"successes",[NSNumber numberWithUnsignedInteger:errors],@"errors",[NSNumber numberWithDouble:Now()-started],@"elapsed",nil];
+    NSData *json=[NSJSONSerialization dataWithJSONObject:report options:0 error:NULL];fwrite(json.bytes,1,json.length,stdout);fputc('\n',stdout);
+    [monitor release];return 0;
+}
+
 static int PlaybackLaneScenario(void) {
     __block BOOL headersA=NO,headersB=NO,playbackSuccess=NO,ordinarySuccess=NO;
+    __block NSInteger blockerErrorA=0,blockerErrorB=0;
     NSURL *blocked=[NSURL URLWithString:@"https://api.music.yandex.net/lane-block"];
-    NSOperation *a=[[LMHTTPTransport sendRequest:[NSURLRequest requestWithURL:blocked] completion:^(NSData *data,NSHTTPURLResponse *response,NSError *error){ (void)data;(void)error;headersA=response.statusCode==200; }] retain];
-    NSOperation *b=[[LMHTTPTransport sendRequest:[NSURLRequest requestWithURL:blocked] completion:^(NSData *data,NSHTTPURLResponse *response,NSError *error){ (void)data;(void)error;headersB=response.statusCode==200; }] retain];
-    usleep(500000);
-    BOOL occupied=[a isExecuting] && [b isExecuting];
+    NSOperation *a=[[LMHTTPTransport sendRequest:[NSURLRequest requestWithURL:blocked] completion:^(NSData *data,NSHTTPURLResponse *response,NSError *error){ (void)data;blockerErrorA=error.code;headersA=response.statusCode==200; }] retain];
+    NSOperation *b=[[LMHTTPTransport sendRequest:[NSURLRequest requestWithURL:blocked] completion:^(NSData *data,NSHTTPURLResponse *response,NSError *error){ (void)data;blockerErrorB=error.code;headersB=response.statusCode==200; }] retain];
+    /* Wait for the real fixture to send both blocked responses, not a fixed
+     * scheduling sleep which can cancel workers before they even start. */
+    const char *ready=getenv("LMTEST_LANE_READY"); double deadline=Now()+5;
+    while (ready && access(ready,F_OK)!=0 && Now()<deadline) usleep(10000);
+    BOOL occupied=ready && access(ready,F_OK)==0 && [a isExecuting] && [b isExecuting];
     NSOperation *ordinary=[[LMHTTPTransport sendRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"https://api.music.yandex.net/lane-unmarked"]] completion:^(NSData *data,NSHTTPURLResponse *response,NSError *error){ ordinarySuccess=!error && response.statusCode==200 && data.length==5; }] retain];
     NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:[NSURL URLWithString:@"https://api.music.yandex.net/lane-playback"]];
     [NSURLProtocol setProperty:[NSNumber numberWithBool:YES] forKey:@"LocalMusic.PlaybackPreparation" inRequest:request];
@@ -68,7 +93,7 @@ static int PlaybackLaneScenario(void) {
     BOOL ordinaryWaited=![ordinary isExecuting] && ![ordinary isFinished];
     [a cancel];[b cancel];[a waitUntilFinished];[b waitUntilFinished];[ordinary waitUntilFinished];
     NSDictionary *report=[NSDictionary dictionaryWithObjectsAndKeys:
-        [NSNumber numberWithBool:occupied],@"twoDefaultWorkersOccupied",[NSNumber numberWithBool:headersA&&headersB],@"blockerHeadersSeen",
+        [NSNumber numberWithInteger:blockerErrorA],@"blockerErrorA",[NSNumber numberWithInteger:blockerErrorB],@"blockerErrorB",[NSNumber numberWithBool:[a isFinished]],@"blockerAFinished",[NSNumber numberWithBool:occupied],@"twoDefaultWorkersOccupied",[NSNumber numberWithBool:headersA&&headersB],@"blockerHeadersSeen",
         [NSNumber numberWithBool:playbackSuccess],@"playbackSuccess",[NSNumber numberWithDouble:elapsed],@"playbackElapsed",
         [NSNumber numberWithBool:ordinaryWaited],@"ordinaryWaited",[NSNumber numberWithBool:ordinarySuccess],@"ordinaryRecovered",nil];
     NSData *json=[NSJSONSerialization dataWithJSONObject:report options:0 error:NULL];fwrite(json.bytes,1,json.length,stdout);fputc('\n',stdout);
@@ -82,6 +107,7 @@ int main(int argc, char **argv) {
     Method method = class_getInstanceMethod([NSBundle class], @selector(pathForResource:ofType:));
     originalBundlePath = method_setImplementation(method, (IMP)BundleCA);
     NSDictionary *options = [NSJSONSerialization JSONObjectWithData:[[NSString stringWithUTF8String:argv[1]] dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];
+    if ([[options objectForKey:@"concurrentTLSScenario"] boolValue]) { int status=ConcurrentTLSScenario();[pool drain];return status; }
     if ([[options objectForKey:@"playbackLaneScenario"] boolValue]) { int status=PlaybackLaneScenario();[pool drain];return status; }
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:[options objectForKey:@"url"]]];
     NSDictionary *headers = [options objectForKey:@"headers"];

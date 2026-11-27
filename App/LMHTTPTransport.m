@@ -20,6 +20,19 @@
 #include <limits.h>
 #include <Block.h>
 
+#include <pthread.h>
+#include <psa/crypto.h>
+#if !defined(MBEDTLS_THREADING_C) || !defined(MBEDTLS_THREADING_PTHREAD)
+#error "The transport requires the shared pthread-enabled mbedTLS configuration."
+#endif
+
+/* TLS1.3 uses process-global PSA state even with separate SSL contexts.
+ * Initialize once before any handshake, and keep that state for app lifetime.
+ * Library pthread support must ALSO protect shared PSA operations after init. */
+static pthread_once_t LMPSAOnce = PTHREAD_ONCE_INIT;
+static psa_status_t LMPSAStatus = PSA_ERROR_BAD_STATE;
+static void LMInitializePSA(void) { LMPSAStatus = psa_crypto_init(); }
+
 static NSError *LMHTTPError(NSInteger code, NSString *text) {
     return [NSError errorWithDomain:@"LocalMusic.Transport" code:code userInfo:
         [NSDictionary dictionaryWithObject:text forKey:NSLocalizedDescriptionKey]];
@@ -285,6 +298,9 @@ static BOOL LMWrite(NSData *chunk, FILE *file, NSMutableData *memory, unsigned l
             [headers appendFormat:@"%@: %@\r\n", name, value];
         }
         [headers appendString:@"\r\n"];
+        if (pthread_once(&LMPSAOnce, LMInitializePSA) != 0 || LMPSAStatus != PSA_SUCCESS) {
+            error = LMHTTPError(2, @"Could not initialize shared TLS cryptography."); return;
+        }
         NSString *caPath = [[NSBundle mainBundle] pathForResource:@"cacert" ofType:@"pem"];
         if (!caPath || mbedtls_x509_crt_parse_file(&ca, [caPath fileSystemRepresentation]) != 0) {
             error = LMHTTPError(2, @"Could not load trusted root certificates."); return;
@@ -362,6 +378,8 @@ static BOOL LMWrite(NSData *chunk, FILE *file, NSMutableData *memory, unsigned l
         NSString *transfer = [[fields objectForKey:@"transfer-encoding"] lowercaseString];
         NSString *lengthText = [fields objectForKey:@"content-length"];
         NSUInteger maximum = oauthPost ? 65536 : (_outputPath || _streamData ? 100 * 1024 * 1024 : 8 * 1024 * 1024);
+        if (apiHost && [[url path] isEqualToString:@"/search"] && [[_request HTTPMethod] isEqualToString:@"GET"])
+            maximum = MIN(maximum, 1024 * 1024);
         unsigned long long remaining = 0, total = 0;
         enum LMTransportFraming framing;
         if (!LMTransportResponseFraming([lengthText UTF8String], [transfer UTF8String], [encoding UTF8String], maximum, &framing, &remaining)) {

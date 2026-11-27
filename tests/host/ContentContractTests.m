@@ -3,8 +3,23 @@
 #import "LMHTTPTransport.h"
 #import "LMCredentials.h"
 #include <math.h>
+#include <Block.h>
 
-static NSMutableArray *requests, *fixtures;
+static NSMutableArray *requests, *fixtures, *pending;
+static BOOL deferReplies;
+@interface LMContentPending : NSObject {
+    LMHTTPCompletion _completion; NSDictionary *_fixture;
+}
+- (id)initWithCompletion:(LMHTTPCompletion)completion fixture:(NSDictionary *)fixture;
+- (void)deliver;
+@end
+@implementation LMContentPending
+- (id)initWithCompletion:(LMHTTPCompletion)completion fixture:(NSDictionary *)fixture {
+    if ((self = [super init])) { _completion = Block_copy(completion); _fixture = [fixture retain]; } return self;
+}
+- (void)deliver { _completion([_fixture objectForKey:@"data"], [_fixture objectForKey:@"response"], [_fixture objectForKey:@"error"]); }
+- (void)dealloc { Block_release(_completion); [_fixture release]; [super dealloc]; }
+@end
 static NSString *fixtureToken = @"fixture_only_token";
 static unsigned checks, failures;
 #define CHECK(condition, description) do { checks++; if (!(condition)) { failures++; fprintf(stderr,"FAIL: %s\n",description); } } while(0)
@@ -18,12 +33,13 @@ static unsigned checks, failures;
     [requests addObject:request];
     if (![fixtures count]) { completion(nil,nil,[NSError errorWithDomain:@"Fixture" code:999 userInfo:nil]); return nil; }
     NSDictionary *fixture = [[[fixtures objectAtIndex:0] retain] autorelease]; [fixtures removeObjectAtIndex:0];
-    completion([fixture objectForKey:@"data"],[fixture objectForKey:@"response"],[fixture objectForKey:@"error"]); return nil;
+    if (deferReplies) [pending addObject:[[[LMContentPending alloc] initWithCompletion:completion fixture:fixture] autorelease]];
+    else completion([fixture objectForKey:@"data"],[fixture objectForKey:@"response"],[fixture objectForKey:@"error"]); return nil;
 }
 + (NSOperation *)downloadURL:(NSURL *)url toPath:(NSString *)path completion:(LMHTTPCompletion)completion { return nil; }
 + (BOOL)streamRequest:(NSURLRequest *)request response:(BOOL (^)(NSHTTPURLResponse *))response data:(BOOL (^)(NSData *))data cancelled:(BOOL (^)(void))cancelled error:(NSError **)error { return NO; }
 @end
-static void Reset(void) { [requests removeAllObjects]; [fixtures removeAllObjects]; fixtureToken = @"fixture_only_token"; }
+static void Reset(void) { deferReplies = NO; [pending removeAllObjects]; [[LMContentClient sharedClient] purgePlayerCache]; [requests removeAllObjects]; [fixtures removeAllObjects]; fixtureToken = @"fixture_only_token"; }
 static void Body(NSString *text) { [fixtures addObject:[NSDictionary dictionaryWithObject:[text dataUsingEncoding:NSUTF8StringEncoding] forKey:@"data"]]; }
 static void JSON(id value) { [fixtures addObject:[NSDictionary dictionaryWithObject:[NSJSONSerialization dataWithJSONObject:value options:0 error:NULL] forKey:@"data"]]; }
 static void Missing(NSInteger code) { [fixtures addObject:[NSDictionary dictionaryWithObject:[NSError errorWithDomain:@"LocalMusic.Transport" code:code userInfo:nil] forKey:@"error"]]; }
@@ -66,6 +82,77 @@ static void TestLyricsErrorClassification(void) {
         CHECK([[failure localizedDescription] rangeOfString:@"expired"].location!=NSNotFound && [fixtureToken isEqual:@"fixture_only_token"],"signed URL failure has accurate message and preserves account");
         CHECK([[requests lastObject] valueForHTTPHeaderField:@"Authorization"]==nil,"failed CDN request still has no OAuth");
     }
+}
+static void Deliver(NSUInteger index) {
+    LMContentPending *reply = [[[pending objectAtIndex:index] retain] autorelease];
+    [pending removeObjectAtIndex:index]; [reply deliver];
+}
+static void TestSessionCache(void) {
+    LMContentClient *client = [LMContentClient sharedClient];
+    NSString *a = @"avatars.yandex.net/cache/a/%%", *b = @"avatars.yandex.net/cache/b/%%";
+    NSString *cdn = @"https://music-lyrics.s3-private.mds.yandex.net/cache";
+    __block id result = nil; __block NSError *failure = nil;
+    LMAPICompletion receive = ^(id value, NSError *error) { result = value; failure = error; };
+    Reset(); NSMutableData *mutable = [NSMutableData dataWithData:[@"cover-A" dataUsingEncoding:NSUTF8StringEncoding]];
+    [fixtures addObject:[NSDictionary dictionaryWithObject:mutable forKey:@"data"]];
+    [client coverForURI:a completion:receive]; [mutable setLength:0];
+    [client coverForURI:@"https://avatars.yandex.net/cache/a/200x200" completion:receive];
+    CHECK([requests count] == 1 && [result length] == 7 && !failure, "cover cache uses canonical URL and immutable byte snapshot");
+    [client purgePlayerCache]; Body(@"new-A"); [client coverForURI:a completion:receive];
+    CHECK([requests count] == 2 && [result length] == 5, "explicit memory purge forces cover refetch");
+    Reset(); Missing(404); [client coverForURI:a completion:receive]; Body(@"retry"); [client coverForURI:a completion:receive];
+    CHECK([requests count] == 2 && result && !failure, "cover errors are never cached");
+    Reset(); [fixtures addObject:[NSDictionary dictionaryWithObject:[NSMutableData dataWithLength:2*1024*1024+1] forKey:@"data"]];
+    [client coverForURI:a completion:receive]; CHECK(!result && failure.code == 3, "oversized cover not accepted into cache");
+    Body(@"small"); [client coverForURI:a completion:receive]; CHECK([requests count] == 2 && result && !failure, "oversized cover leaves no cache hit");
+    Reset(); deferReplies = YES; Body(@"old-A"); Body(@"new-B");
+    [client coverForURI:a completion:receive]; [client coverForURI:b completion:receive];
+    Deliver(1); Deliver(0); deferReplies = NO;
+    [client coverForURI:b completion:receive];
+    CHECK([requests count] == 2 && [result isEqual:[@"new-B" dataUsingEncoding:NSUTF8StringEncoding]], "late old cover cannot replace newer URI cache");
+    Body(@"again-A"); [client coverForURI:a completion:receive]; CHECK([requests count] == 3, "cover holds exactly one entry");
+    Reset(); deferReplies = YES; Body(@"old-A"); [client coverForURI:a completion:receive];
+    [client purgePlayerCache]; Deliver(0); deferReplies = NO; Body(@"new-A"); [client coverForURI:a completion:receive];
+    CHECK([requests count] == 2, "purge prevents in-flight cover from repopulating cache");
+
+    Reset(); LyricsMetadata(cdn); Body(@"[00:01]Account A lyric");
+    [client lyricsForTrackID:@"123:456" completion:receive];
+    [[[result objectForKey:@"lines"] objectAtIndex:0] setObject:@"mutated" forKey:@"text"];
+    [client lyricsForTrackID:@"000123" completion:receive];
+    CHECK([requests count] == 2 && [[[[result objectForKey:@"lines"] objectAtIndex:0] objectForKey:@"text"] isEqual:@"Account A lyric"], "lyrics canonical ID cache preserves independent immutable snapshot");
+    fixtureToken = @"account-B-fixture"; LyricsMetadata(cdn); Body(@"Account B lyric");
+    [client lyricsForTrackID:@"123" completion:receive];
+    CHECK([requests count] == 4 && [[result objectForKey:@"text"] isEqual:@"Account B lyric"], "account switch never returns previous account cached lyrics");
+    fixtureToken = nil; [client lyricsForTrackID:@"123" completion:receive];
+    CHECK(!result && failure.code == 401 && [requests count] == 4, "logout denies cached lyrics without network");
+    fixtureToken = @"account-B-fixture"; LyricsMetadata(cdn); Body(@"B after login"); [client lyricsForTrackID:@"123" completion:receive];
+    CHECK([requests count] == 6 && [[result objectForKey:@"text"] isEqual:@"B after login"], "logout invalidates entry even if same account returns");
+    [client purgePlayerCache]; LyricsMetadata(cdn); Body(@"B after purge"); [client lyricsForTrackID:@"123" completion:receive];
+    CHECK([requests count] == 8, "explicit purge forces lyrics refetch");
+    Reset(); Missing(401); [client lyricsForTrackID:@"123" completion:receive];
+    LyricsMetadata(cdn); Body(@"retry lyric"); [client lyricsForTrackID:@"123" completion:receive];
+    CHECK([requests count] == 3 && result && !failure, "lyrics errors never become cache entries");
+
+    Reset(); deferReplies = YES; LyricsMetadata(cdn); [client lyricsForTrackID:@"123" completion:receive];
+    fixtureToken = @"account-B-fixture"; Deliver(0);
+    CHECK(!result && failure.code == 401 && [requests count] == 1, "account changed before metadata prevents old payload and fallback");
+    Reset(); deferReplies = YES; LyricsMetadata(cdn); Body(@"old account payload"); [client lyricsForTrackID:@"123" completion:receive];
+    Deliver(0); fixtureToken = @"account-B-fixture"; Deliver(0);
+    CHECK(!result && failure.code == 401 && [requests count] == 2, "account changed during CDN download suppresses old lyrics result");
+    deferReplies = NO; LyricsMetadata(cdn); Body(@"new account payload"); [client lyricsForTrackID:@"123" completion:receive];
+    CHECK([requests count] == 4 && [[result objectForKey:@"text"] isEqual:@"new account payload"], "late previous account cannot populate new account cache");
+
+    Reset(); deferReplies = YES; LyricsMetadata(cdn); LyricsMetadata(cdn); Body(@"new track"); Body(@"old track");
+    [client lyricsForTrackID:@"123" completion:receive]; [client lyricsForTrackID:@"456" completion:receive];
+    deferReplies = NO; Deliver(1); Deliver(0); [client lyricsForTrackID:@"456" completion:receive];
+    CHECK([requests count] == 4 && [[result objectForKey:@"text"] isEqual:@"new track"], "late old lyrics cannot evict newer track cache");
+    LyricsMetadata(cdn); Body(@"old refetched"); [client lyricsForTrackID:@"123" completion:receive];
+    CHECK([requests count] == 6, "lyrics cache contains exactly one track");
+    Reset(); deferReplies = YES; LyricsMetadata(cdn); Body(@"old pending"); [client lyricsForTrackID:@"123" completion:receive];
+    [client purgePlayerCache]; deferReplies = NO; Deliver(0);
+    LyricsMetadata(cdn); Body(@"after purge"); [client lyricsForTrackID:@"123" completion:receive];
+    CHECK([requests count] == 4, "purge prevents pending lyrics cache repopulation");
+    Reset();
 }
 static double At(NSDictionary *parsed, NSUInteger i) { return [[[[parsed objectForKey:@"lines"] objectAtIndex:i] objectForKey:@"time"] doubleValue]; }
 
@@ -160,8 +247,8 @@ static void TestLyricsRequests(void) {
     }
 }
 int main(void) {
-    NSAutoreleasePool *pool = [NSAutoreleasePool new]; requests=[NSMutableArray new];fixtures=[NSMutableArray new];
-    TestLRC();TestCovers();TestLyricsRequests();TestLyricsErrorClassification();
+    NSAutoreleasePool *pool = [NSAutoreleasePool new]; requests=[NSMutableArray new];fixtures=[NSMutableArray new];pending=[NSMutableArray new];
+    TestLRC();TestCovers();TestLyricsRequests();TestLyricsErrorClassification();TestSessionCache();
     printf("Content contract checks: %u, failures: %u\n",checks,failures);
-    [requests release];[fixtures release];[pool drain];return failures?1:0;
+    [requests release];[fixtures release];[pending release];[pool drain];return failures?1:0;
 }

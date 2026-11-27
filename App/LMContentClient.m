@@ -24,6 +24,23 @@ static NSError *LMLyricsRequestError(NSHTTPURLResponse *response, NSError *failu
     if (status >= 400) return LMContentError(status, @"The lyrics service could not complete the request. Try again later.");
     return failure;
 }
+/* Only a non-reversible account discriminator enters cache state. The token
+ * itself remains in Keychain/ordinary request headers, never in this cache. */
+static NSData *LMContentAccountKeyForToken(NSString *token) {
+    if (![token isKindOfClass:[NSString class]] || ![token length]) return nil;
+    NSData *bytes = [token dataUsingEncoding:NSUTF8StringEncoding];
+    const char *label = "LocalMusic session lyrics cache";
+    unsigned char digest[32];
+    CCHmac(kCCHmacAlgSHA256, label, strlen(label), [bytes bytes], [bytes length], digest);
+    return [NSData dataWithBytes:digest length:sizeof(digest)];
+}
+static NSData *LMContentAccountKey(void) { return LMContentAccountKeyForToken([LMCredentials token]); }
+static BOOL LMContentSameAccount(NSData *account) {
+    return account && [account isEqual:LMContentAccountKey()];
+}
+static NSError *LMContentAccountChanged(void) {
+    return LMContentError(401, @"The account changed while loading lyrics. Please try again.");
+}
 static BOOL LMDigits(NSString *value, unsigned long long maximum, unsigned long long *result) {
     if (![value isKindOfClass:[NSString class]] || ![value length] || [value length] > 20) return NO;
     unsigned long long number = 0;
@@ -166,33 +183,92 @@ static BOOL LMTimestamp(NSString *tag, double *result) {
 @end
 
 @interface LMContentClient ()
-- (void)fetchLyricsForTrackID:(NSString *)trackID format:(NSString *)format completion:(LMAPICompletion)completion;
+- (void)fetchLyricsForTrackID:(NSString *)trackID format:(NSString *)format account:(NSData *)account completion:(LMAPICompletion)completion;
 @end
 @implementation LMContentClient
 + (LMContentClient *)sharedClient { static LMContentClient *client = nil; @synchronized(self) { if (!client) client = [[self alloc] init]; } return client; }
+- (void)purgePlayerCache {
+    @synchronized(self) {
+        ++_coverCacheGeneration; ++_lyricsCacheGeneration;
+        [_cachedCoverURL release]; _cachedCoverURL = nil;
+        [_cachedCoverData release]; _cachedCoverData = nil;
+        [_cachedLyricsTrackID release]; _cachedLyricsTrackID = nil;
+        [_cachedLyricsData release]; _cachedLyricsData = nil;
+        [_lyricsAccountKey release]; _lyricsAccountKey = nil;
+    }
+}
+- (void)dealloc { [self purgePlayerCache]; [super dealloc]; }
 - (void)coverForURI:(NSString *)uri completion:(LMAPICompletion)completion {
     NSError *error = nil; NSURL *url = [LMContentParser coverURLForURI:uri error:&error];
     if (!url) { if (completion) completion(nil, error); return; }
+    NSString *key = [url absoluteString];
+    NSUInteger generation;
+    NSData *cached = nil;
+    @synchronized(self) {
+        generation = ++_coverCacheGeneration;
+        if ([_cachedCoverURL isEqual:key]) cached = [[_cachedCoverData retain] autorelease];
+    }
+    if (cached) { if (completion) completion(cached, nil); return; }
     [LMHTTPTransport sendRequest:[NSURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:30] completion:^(NSData *data, NSHTTPURLResponse *response, NSError *requestError) {
-        (void)response;
-        if (!requestError && (![data length] || [data length] > 2 * 1024 * 1024)) requestError = LMContentError(3, @"The cover is missing or too large.");
+        if (!requestError && response.statusCode >= 400) requestError = LMContentError(response.statusCode, @"The cover is unavailable.");
+        if (!requestError && (![data isKindOfClass:[NSData class]] || ![data length] || [data length] > 2 * 1024 * 1024)) requestError = LMContentError(3, @"The cover is missing or too large.");
+        if (!requestError) @synchronized(self) {
+            if (generation == _coverCacheGeneration) {
+                [_cachedCoverURL release]; _cachedCoverURL = [key copy];
+                [_cachedCoverData release]; _cachedCoverData = [data copy];
+            }
+        }
         if (completion) completion(requestError ? nil : data, requestError);
     }];
 }
 - (void)lyricsForTrackID:(NSString *)trackID completion:(LMAPICompletion)completion {
     NSString *number = LMTrackNumber(trackID);
     if (!number) { if (completion) completion(nil, LMContentError(1, @"Invalid track identifier.")); return; }
-    [self fetchLyricsForTrackID:number format:@"LRC" completion:completion];
+    NSData *account = LMContentAccountKey();
+    NSData *cached = nil;
+    NSUInteger generation;
+    @synchronized(self) {
+        if (![_lyricsAccountKey isEqual:account]) {
+            [_cachedLyricsTrackID release]; _cachedLyricsTrackID = nil;
+            [_cachedLyricsData release]; _cachedLyricsData = nil;
+            [_lyricsAccountKey release]; _lyricsAccountKey = [account copy];
+        }
+        generation = ++_lyricsCacheGeneration;
+        if (account && [_cachedLyricsTrackID isEqual:number]) cached = [[_cachedLyricsData retain] autorelease];
+    }
+    if (!account) { if (completion) completion(nil, LMContentError(401, @"An OAuth token is required to retrieve lyrics.")); return; }
+    if (cached) {
+        id lyrics = [NSPropertyListSerialization propertyListWithData:cached options:NSPropertyListImmutable format:NULL error:NULL];
+        if (LMContentSameAccount(account) && [lyrics isKindOfClass:[NSDictionary class]]) {
+            if (completion) completion(lyrics, nil); return;
+        }
+    }
+    [self fetchLyricsForTrackID:number format:@"LRC" account:account completion:^(id result, NSError *error) {
+        if (!LMContentSameAccount(account)) { if (completion) completion(nil, LMContentAccountChanged()); return; }
+        if (!error && [result isKindOfClass:[NSDictionary class]]) {
+            NSData *serialized = [NSPropertyListSerialization dataWithPropertyList:result format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
+            if ([serialized length] && [serialized length] <= 2 * 1024 * 1024) @synchronized(self) {
+                if (generation == _lyricsCacheGeneration && [_lyricsAccountKey isEqual:account]) {
+                    [_cachedLyricsTrackID release]; _cachedLyricsTrackID = [number copy];
+                    [_cachedLyricsData release]; _cachedLyricsData = [serialized copy];
+                }
+            }
+        }
+        if (completion) completion(result, error);
+    }];
 }
-- (void)fetchLyricsForTrackID:(NSString *)trackID format:(NSString *)format completion:(LMAPICompletion)completion {
+- (void)fetchLyricsForTrackID:(NSString *)trackID format:(NSString *)format account:(NSData *)account completion:(LMAPICompletion)completion {
+    if (!LMContentSameAccount(account)) { if (completion) completion(nil, LMContentAccountChanged()); return; }
     NSString *token = [LMCredentials token];
     if (![token isKindOfClass:[NSString class]] || ![token length]) { if (completion) completion(nil, LMContentError(401, @"An OAuth token is required to retrieve lyrics.")); return; }
+    if (![account isEqual:LMContentAccountKeyForToken(token)]) { if (completion) completion(nil, LMContentAccountChanged()); return; }
     unsigned long long stamp = (unsigned long long)time(NULL);
     NSString *sign = [LMContentParser lyricsSignatureForTrackID:trackID timestamp:stamp];
     NSString *address = [NSString stringWithFormat:@"https://api.music.yandex.net/tracks/%@/lyrics?format=%@&timeStamp=%llu&sign=%@", trackID, format, stamp, LMContentEscape(sign)];
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:address] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:30];
     [request setValue:[@"OAuth " stringByAppendingString:token] forHTTPHeaderField:@"Authorization"];
     [LMHTTPTransport sendRequest:request completion:^(NSData *data, NSHTTPURLResponse *response, NSError *requestError) {
+        if (!LMContentSameAccount(account)) { if (completion) completion(nil, LMContentAccountChanged()); return; }
         NSError *error = LMLyricsRequestError(response, requestError, NO); id json = nil;
         if (!error && [data isKindOfClass:[NSData class]] && [data length] > 0 && [data length] <= 1024 * 1024) json = [NSJSONSerialization JSONObjectWithData:data options:0 error:&error];
         if (!error && ![json isKindOfClass:[NSDictionary class]]) error = LMContentError(4, @"Invalid lyrics server response.");
@@ -207,27 +283,28 @@ static BOOL LMTimestamp(NSString *tag, double *result) {
         }
         if (!error && (!result || result == [NSNull null])) error = LMContentError(404, @"No lyrics are available for this track.");
         if (error) {
-            if ([format isEqual:@"LRC"] && [error code] == 404) [self fetchLyricsForTrackID:trackID format:@"TEXT" completion:completion];
+            if ([format isEqual:@"LRC"] && [error code] == 404) [self fetchLyricsForTrackID:trackID format:@"TEXT" account:account completion:completion];
             else if (completion) completion(nil, error);
             return;
         }
         id download = [result isKindOfClass:[NSDictionary class]] ? [result objectForKey:@"downloadUrl"] : nil;
         if (![download isKindOfClass:[NSString class]] || ![download length]) {
-            if ([format isEqual:@"LRC"]) [self fetchLyricsForTrackID:trackID format:@"TEXT" completion:completion];
+            if ([format isEqual:@"LRC"]) [self fetchLyricsForTrackID:trackID format:@"TEXT" account:account completion:completion];
             else if (completion) completion(nil, LMContentError(404, @"No lyrics are available for this track.")); return;
         }
         NSURL *url = [NSURL URLWithString:download];
         if ([download length] > 16384 || !LMExactHTTPS(url, @"music-lyrics.s3-private.mds.yandex.net")) { if (completion) completion(nil, LMContentError(1, @"An unknown lyrics server was rejected.")); return; }
         [LMHTTPTransport sendRequest:[NSURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:30] completion:^(NSData *body, NSHTTPURLResponse *downloadResponse, NSError *downloadError) {
+            if (!LMContentSameAccount(account)) { if (completion) completion(nil, LMContentAccountChanged()); return; }
             downloadError = LMLyricsRequestError(downloadResponse, downloadError, YES);
             if (downloadError) {
-                if ([format isEqual:@"LRC"] && [downloadError code] == 404) [self fetchLyricsForTrackID:trackID format:@"TEXT" completion:completion];
+                if ([format isEqual:@"LRC"] && [downloadError code] == 404) [self fetchLyricsForTrackID:trackID format:@"TEXT" account:account completion:completion];
                 else if (completion) completion(nil, downloadError); return;
             }
             NSError *parseError = nil;
             NSString *text = [body length] <= 1024 * 1024 ? [[[NSString alloc] initWithData:body encoding:NSUTF8StringEncoding] autorelease] : nil;
             NSDictionary *lyrics = [LMContentParser parseLyrics:text format:format error:&parseError];
-            if (!lyrics && [format isEqual:@"LRC"] && [parseError code] == 404) [self fetchLyricsForTrackID:trackID format:@"TEXT" completion:completion];
+            if (!lyrics && [format isEqual:@"LRC"] && [parseError code] == 404) [self fetchLyricsForTrackID:trackID format:@"TEXT" account:account completion:completion];
             else if (completion) completion(lyrics, parseError);
         }];
     }];

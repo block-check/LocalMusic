@@ -25,7 +25,7 @@ def main():
                '-I' + str(HOST / 'usr/lib/gcc/x86_64-linux-gnu/13/include'),
                '-I' + str(ROOT / 'App'),
                '-L' + str(HOST / 'usr/lib'), '-L' + str(HOST / 'usr/lib/x86_64-linux-gnu'),
-               str(ROOT / 'App/LMAPIClient.m'), str(ROOT / 'App/LMTransportRules.c'),
+               str(ROOT / 'App/LMAPIClient.m'), str(ROOT / 'App/LMDiagnosticReport.m'), str(ROOT / 'App/LMTransportRules.c'),
                str(ROOT / 'tests/host/APIContractTests.m'),
                '-lBlocksRuntime', '-lgnustep-base', '-lobjc', '-l:libcrypto.so.3',
                '-o', str(output)]

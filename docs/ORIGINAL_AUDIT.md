@@ -182,7 +182,7 @@ backend на основе mbedTLS. Все проверки сертификат�
 ## Воспроизведение анализа
 
 ```bash
-python3 tools/audit_ipa.py original-1.1.60.ipa --output audit/original.json
+python3 tools/audit_ipa.py ../original-1.1.60.ipa --output audit/original.json
 # original.bin — executable, прочитанный из ZIP; исходный IPA не исполняется.
 python3 tools/objc_inventory.py audit/original.bin \
   --output audit/objc.json \

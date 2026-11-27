@@ -10,6 +10,7 @@ import subprocess
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
+from mbedtls_config import config_flags, require_library, sha256 as tls_sha256, HEADER as TLS_CONFIG_HEADER
 
 
 def main():
@@ -40,7 +41,7 @@ def main():
         command = [
             str(ROOT / 'toolchain/linux/iphone/bin/clang'), '--analyze',
             '-target', 'armv7-apple-ios6.0', '-isysroot', str(ROOT / 'toolchain/iPhoneOS6.1.sdk'),
-            '-mthumb', '-fblocks', '-fno-objc-arc', '-DMBEDTLS_PLATFORM_MS_TIME_ALT',
+            '-mthumb', '-fblocks', '-fno-objc-arc', '-DMBEDTLS_PLATFORM_MS_TIME_ALT', *config_flags(),
             '-I' + str(ROOT / 'toolchain/mbedtls-3.6.8/include'),
             '-I' + str(ROOT / 'App'), '-Xanalyzer', '-analyzer-output=text',
             str(source), '-o', str(out / (source.stem + '.plist')),

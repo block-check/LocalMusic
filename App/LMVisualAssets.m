@@ -57,7 +57,9 @@ static UIImage *LMShuffleBackground(BOOL selected) {
         _previousControl = previous; _playControl = play; _nextControl = next; _leadingControl = leading;
         [self addSubview:previous]; [self addSubview:play]; [self addSubview:next];
         if (leading) [self addSubview:leading];
-        _playerControl = [UIButton buttonWithType:UIButtonTypeRoundedRect];
+        _playerControl = [UIButton buttonWithType:UIButtonTypeCustom];
+        [_playerControl setBackgroundImage:LMShuffleBackground(NO) forState:UIControlStateNormal];
+        [_playerControl setTitleColor:[UIColor darkGrayColor] forState:UIControlStateNormal];
         [_playerControl setTitle:@"Player" forState:UIControlStateNormal];
         _playerControl.titleLabel.font = [UIFont boldSystemFontOfSize:13];
         [_playerControl addTarget:target action:action forControlEvents:UIControlEventTouchUpInside];

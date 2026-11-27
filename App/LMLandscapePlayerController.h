@@ -1,5 +1,6 @@
 #import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
+#import "LMLandscapeState.h"
 
 @class LMLandscapePlayerController;
 @protocol LMLandscapePlayerControls <NSObject>
@@ -12,6 +13,7 @@
 - (BOOL)isCurrentTrackLiked;
 - (BOOL)canToggleLike;
 - (void)refreshLikeState;
+- (void)showArtistsForTrack:(NSDictionary *)track;
 /* Called once after dismissal; manual=YES means Done, NO means portrait/end. */
 - (void)landscapePlayerDidClose:(LMLandscapePlayerController *)controller manually:(BOOL)manual;
 @end
@@ -19,6 +21,9 @@
 @interface LMLandscapePlayerController : UIViewController {
     AVPlayer *_player;
     NSDictionary *_track;
+    NSDictionary *_artistTrack;
+    NSTimer *_orientationTimer;
+    LMLandscapeState _transition;
     id<LMLandscapePlayerControls> _controls;
     UIImageView *_artwork;
     UILabel *_titleLabel, *_artistLabel, *_timeLabel;
