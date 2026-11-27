@@ -16,6 +16,7 @@ def main():
     if not args.unit_only:
         commands.extend([sys.executable, name] for name in (
             'tools/run_host_api_tests.py', 'tools/run_host_credentials_tests.py',
+            'tools/run_host_oauth_tests.py',
             'tools/run_host_content_tests.py', 'tools/run_host_catalog_tests.py',
             'tools/run_host_queue_tests.py', 'tools/run_host_download_tests.py',
             'tools/run_host_audio_tests.py', 'tools/run_host_library_tests.py',

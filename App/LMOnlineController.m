@@ -7,6 +7,9 @@
 #import "LMCatalogClient.h"
 #import "LMPlaybackQueue.h"
 #import "LMAudioCoordinator.h"
+#import "LMVisualAssets.h"
+#import "LMLoginController.h"
+#import "LMOAuthClient.h"
 #import <MediaPlayer/MediaPlayer.h>
 
 static NSString *LMText(id value) {
@@ -53,13 +56,13 @@ static NSString *LMText(id value) {
     self.tableView.tableFooterView = footer;
     self.navigationItem.rightBarButtonItem = [[[UIBarButtonItem alloc] initWithTitle:@"Аккаунт" style:UIBarButtonItemStyleBordered target:self action:@selector(account)] autorelease];
     self.navigationItem.leftBarButtonItem = [[[UIBarButtonItem alloc] initWithTitle:@"Коллекция" style:UIBarButtonItemStyleBordered target:self action:@selector(libraryActions)] autorelease];
-    _playButton = [[UIBarButtonItem alloc] initWithTitle:@"Пауза" style:UIBarButtonItemStyleBordered target:self action:@selector(togglePlay)];
-    UIBarButtonItem *previous = [[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemRewind target:self action:@selector(previous)] autorelease];
-    UIBarButtonItem *next = [[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFastForward target:self action:@selector(next)] autorelease];
+    _playButton = [[LMVisualAssets playPauseButtonWithTarget:self action:@selector(togglePlay)] retain];
+    UIBarButtonItem *previous = [LMVisualAssets buttonWithAsset:@"player_prev" label:@"Предыдущий трек" target:self action:@selector(previous)];
+    UIBarButtonItem *next = [LMVisualAssets buttonWithAsset:@"player_next" label:@"Следующий трек" target:self action:@selector(next)];
     UIBarButtonItem *space = [[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:NULL] autorelease];
     UIBarButtonItem *space2 = [[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:NULL] autorelease];
-    UIBarButtonItem *save = [[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemSave target:self action:@selector(downloadCurrent)] autorelease];
-    UIBarButtonItem *lyrics = [[[UIBarButtonItem alloc] initWithTitle:@"Текст" style:UIBarButtonItemStyleBordered target:self action:@selector(showNowPlaying)] autorelease];
+    UIBarButtonItem *save = [LMVisualAssets buttonWithAsset:@"download_icon" label:@"Сохранить для офлайна" target:self action:@selector(downloadCurrent)];
+    UIBarButtonItem *lyrics = [[[UIBarButtonItem alloc] initWithTitle:@"Плеер" style:UIBarButtonItemStyleBordered target:self action:@selector(showNowPlaying)] autorelease];
     self.toolbarItems = [NSArray arrayWithObjects:previous, space, _playButton, space2, next, save, lyrics, nil];
     [self.navigationController setToolbarHidden:NO];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(ended:) name:AVPlayerItemDidPlayToEndTimeNotification object:nil];
@@ -68,6 +71,7 @@ static NSString *LMText(id value) {
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(routeChanged:) name:AVAudioSessionRouteChangeNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(publishCurrentTrack:) name:@"LMRequestNowPlaying" object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(queueOptionsChanged:) name:@"LMQueueOptionsChanged" object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(accountAuthorized:) name:@"LMAccountAuthorized" object:nil];
 }
 - (BOOL)canBecomeFirstResponder { return YES; }
 - (void)viewDidAppear:(BOOL)animated {
@@ -120,6 +124,10 @@ static NSString *LMText(id value) {
     }];
 }
 - (void)account {
+    UIActionSheet *menu = [[[UIActionSheet alloc] initWithTitle:@"Аккаунт" delegate:self cancelButtonTitle:@"Отмена" destructiveButtonTitle:nil otherButtonTitles:@"Войти через Яндекс", @"Вставить OAuth-токен", @"Выйти", nil] autorelease];
+    menu.tag = 100; [menu showInView:self.view];
+}
+- (void)manualToken {
     UIAlertView *alert = [[[UIAlertView alloc] initWithTitle:@"OAuth-токен Яндекса" message:@"Токен хранится в Keychain. Пустое поле при сохранении удаляет токен и останавливает плеер." delegate:self cancelButtonTitle:@"Отмена" otherButtonTitles:@"Сохранить", nil] autorelease];
     alert.alertViewStyle = UIAlertViewStyleSecureTextInput;
     UITextField *field = [alert textFieldAtIndex:0];
@@ -130,6 +138,15 @@ static NSString *LMText(id value) {
 }
 - (void)alertView:(UIAlertView *)alertView clickedButtonAtIndex:(NSInteger)buttonIndex {
     if (buttonIndex == alertView.cancelButtonIndex) return;
+    [self resetAccountState];
+    NSString *token = [[[alertView textFieldAtIndex:0] text] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (![token length]) { [LMCredentials deleteToken]; _message.text = @"Токен удалён."; return; }
+    NSError *storageError = nil;
+    if (![LMCredentials setToken:token error:&storageError]) { [self error:storageError]; return; }
+    [alertView textFieldAtIndex:0].text = @"";
+    [self loadAccountAndLikes:NO];
+}
+- (void)resetAccountState {
     ++_generation;
     [self clearLikedPages];
     ++_playGeneration;
@@ -144,11 +161,9 @@ static NSString *LMText(id value) {
     [_userID release]; _userID = nil;
     [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo = nil;
     [self showTracks:nil];
-    NSString *token = [[[alertView textFieldAtIndex:0] text] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if (![token length]) { [LMCredentials deleteToken]; _message.text = @"Токен удалён."; return; }
-    NSError *storageError = nil;
-    if (![LMCredentials setToken:token error:&storageError]) { [self error:storageError]; return; }
-    [alertView textFieldAtIndex:0].text = @"";
+}
+- (void)accountAuthorized:(NSNotification *)notification {
+    [self resetAccountState];
     [self loadAccountAndLikes:NO];
 }
 - (void)loadAccountAndLikes:(BOOL)loadLikes {
@@ -208,6 +223,14 @@ static NSString *LMText(id value) {
     [menu showInView:self.view];
 }
 - (void)actionSheet:(UIActionSheet *)actionSheet clickedButtonAtIndex:(NSInteger)buttonIndex {
+    if (actionSheet.tag == 100) {
+        if (buttonIndex == 0) {
+            LMLoginController *login = [[[LMLoginController alloc] init] autorelease];
+            [self.navigationController pushViewController:login animated:YES];
+        } else if (buttonIndex == 1) [self manualToken];
+        else if (buttonIndex == 2) { [[LMOAuthClient sharedClient] cancel]; [self resetAccountState]; [LMCredentials deleteToken]; _message.text = @"Вы вышли из аккаунта."; }
+        return;
+    }
     if (buttonIndex == 0) [self liked];
     else if (buttonIndex == 1) [self personalPlaylists];
     else if (buttonIndex == 2) [self loadWave];

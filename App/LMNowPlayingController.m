@@ -25,6 +25,7 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
     self.view.backgroundColor = [UIColor whiteColor];
     _artwork = [[UIImageView alloc] initWithFrame:CGRectMake(8, 8, 112, 112)];
     _artwork.contentMode = UIViewContentModeScaleAspectFit;
+    _artwork.image = [UIImage imageNamed:@"Assets/cover_placeholder"];
     _artwork.backgroundColor = [UIColor colorWithWhite:0.92 alpha:1];
     [self.view addSubview:_artwork];
     _caption = [[UILabel alloc] initWithFrame:CGRectMake(128, 8, 184, 72)];
@@ -62,7 +63,7 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
     NSUInteger generation = ++_generation;
     _highlightedLine = -1; _following = YES;
     [_lines release]; _lines = nil;
-    [_lyricsTable reloadData]; _artwork.image = nil;
+    [_lyricsTable reloadData]; _artwork.image = [UIImage imageNamed:@"Assets/cover_placeholder"];
     _caption.text = LMNowText([_track objectForKey:@"title"]);
     _status.text = @"Загрузка текста…";
     id rawID = [_track objectForKey:@"id"];

@@ -230,10 +230,19 @@ static BOOL LMWrite(NSData *chunk, FILE *file, NSMutableData *memory, unsigned l
     @try {
         NSURL *url = [_request URL]; NSString *host = [[url host] lowercaseString];
         BOOL apiHost = LMTransportAPIHostAllowed([host UTF8String]);
+        NSData *formBody = [_request HTTPBody];
+        BOOL oauthPost = LMTransportOAuthRequestAllowed([host UTF8String], [[_request HTTPMethod] UTF8String],
+            [[url path] UTF8String], [formBody length]) && ![url query] && ![url fragment] && !_outputPath && !_streamResponse && !_streamData;
         if (![[[url scheme] lowercaseString] isEqualToString:@"https"] || [url user] || [url password] ||
-            ([url port] && [[url port] integerValue] != 443) || (!apiHost && !LMTransportResourceHostAllowed([host UTF8String])) ||
-            ![[_request HTTPMethod] isEqualToString:@"GET"]) {
+            ([url port] && [[url port] integerValue] != 443) ||
+            (!oauthPost && ((!apiHost && !LMTransportResourceHostAllowed([host UTF8String])) ||
+            ![[_request HTTPMethod] isEqualToString:@"GET"]))) {
             error = LMHTTPError(1, @"Небезопасный адрес или метод запроса отклонён."); return;
+        }
+        if (oauthPost && (![[[_request valueForHTTPHeaderField:@"Content-Type"] lowercaseString] isEqualToString:@"application/x-www-form-urlencoded"] ||
+            [_request HTTPBodyStream] || [_request valueForHTTPHeaderField:@"Authorization"] ||
+            [_request valueForHTTPHeaderField:@"Cookie"] || [_request valueForHTTPHeaderField:@"Range"] || [_request valueForHTTPHeaderField:@"If-Range"])) {
+            error = LMHTTPError(1, @"Неподдерживаемые параметры запроса авторизации."); return;
         }
         if ([self isCancelled]) { error = LMHTTPError(NSURLErrorCancelled, @"Запрос отменён."); return; }
         NSString *path = [url path];
@@ -247,7 +256,11 @@ static BOOL LMWrite(NSData *chunk, FILE *file, NSMutableData *memory, unsigned l
         if ([path rangeOfCharacterFromSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].location != NSNotFound) {
             error = LMHTTPError(1, @"Некорректный путь запроса."); return;
         }
-        NSMutableString *headers = [NSMutableString stringWithFormat:@"GET %@ HTTP/1.1\r\nHost: %@\r\nConnection: close\r\nAccept-Encoding: identity\r\nUser-Agent: LocalMusic/0.1\r\n", path, host];
+        if (oauthPost && !LMTransportOAuthRequestAllowed([host UTF8String], "POST", [path UTF8String], [formBody length])) {
+            error = LMHTTPError(1, @"Некорректный путь авторизации."); return;
+        }
+        NSMutableString *headers = [NSMutableString stringWithFormat:@"%@ %@ HTTP/1.1\r\nHost: %@\r\nConnection: close\r\nAccept-Encoding: identity\r\nUser-Agent: LocalMusic/0.1\r\n", oauthPost ? @"POST" : @"GET", path, host];
+        if (oauthPost) [headers appendFormat:@"Content-Type: application/x-www-form-urlencoded\r\nContent-Length: %lu\r\n", (unsigned long)[formBody length]];
         for (NSString *name in [_request allHTTPHeaderFields]) {
             NSString *lower = [name lowercaseString], *value = [[_request allHTTPHeaderFields] objectForKey:name];
             if (![lower isEqualToString:@"authorization"] && ![lower isEqualToString:@"accept"] && ![lower isEqualToString:@"range"] && ![lower isEqualToString:@"if-range"]) continue;
@@ -281,7 +294,8 @@ static BOOL LMWrite(NSData *chunk, FILE *file, NSMutableData *memory, unsigned l
             if ([self isCancelled] || LMNow() > deadline) { error = LMHTTPError(NSURLErrorCancelled, @"Соединение отменено или превышено время ожидания."); return; }
         } while (code == MBEDTLS_ERR_SSL_WANT_READ || code == MBEDTLS_ERR_SSL_WANT_WRITE);
         if (code || mbedtls_ssl_get_verify_result(&ssl)) { error = LMHTTPError(code ? code : 4, @"Сертификат или защищённое соединение сервера не прошли проверку."); return; }
-        NSData *requestBytes = [headers dataUsingEncoding:NSUTF8StringEncoding];
+        NSMutableData *requestBytes = [NSMutableData dataWithData:[headers dataUsingEncoding:NSUTF8StringEncoding]];
+        if (oauthPost) [requestBytes appendData:formBody];
         NSUInteger offset = 0;
         while (offset < [requestBytes length]) {
             if ([self isCancelled] || LMNow() > deadline) { error = LMHTTPError(NSURLErrorCancelled, @"Запрос отменён или превышено время ожидания."); return; }
@@ -321,13 +335,13 @@ static BOOL LMWrite(NSData *chunk, FILE *file, NSMutableData *memory, unsigned l
             [fields setObject:value forKey:key];
         }
         response = [[[NSHTTPURLResponse alloc] initWithURL:url statusCode:(NSInteger)statusNumber HTTPVersion:[parts objectAtIndex:0] headerFields:fields] autorelease];
-        if (!LMTransportStatusAllowed((unsigned)statusNumber, _streamResponse != nil)) {
+        if (!(oauthPost ? LMTransportOAuthStatusAllowed((unsigned)statusNumber) : LMTransportStatusAllowed((unsigned)statusNumber, _streamResponse != nil))) {
             error = LMHTTPError((NSInteger)statusNumber, statusNumber >= 300 && statusNumber < 400 ? @"Перенаправление сервера отклонено." : @"Сервер отклонил запрос. Проверьте токен и подписку."); return;
         }
         NSString *encoding = [[fields objectForKey:@"content-encoding"] lowercaseString];
         NSString *transfer = [[fields objectForKey:@"transfer-encoding"] lowercaseString];
         NSString *lengthText = [fields objectForKey:@"content-length"];
-        NSUInteger maximum = _outputPath || _streamData ? 100 * 1024 * 1024 : 8 * 1024 * 1024;
+        NSUInteger maximum = oauthPost ? 65536 : (_outputPath || _streamData ? 100 * 1024 * 1024 : 8 * 1024 * 1024);
         unsigned long long remaining = 0, total = 0;
         enum LMTransportFraming framing;
         if (!LMTransportResponseFraming([lengthText UTF8String], [transfer UTF8String], [encoding UTF8String], maximum, &framing, &remaining)) {

@@ -1,0 +1,580 @@
+{
+  "source_ipa_filename": "yandex-music-260-ios5.ipa",
+  "source_ipa_sha256": "c464806d04c805e493f6566eb28cd3e1be10577c1f2ac1c78be9ecd1fa24345d",
+  "review": "Root visually inspected the icon contact sheet and both 80-candidate sheets; no unwanted text or watermark was spotted in the selected images.",
+  "review_scope": "Selected PNG images only; no conclusion about source executable behavior.",
+  "assets": [
+    {
+      "source_member": "Payload/YandexMusic.app/Icon-Small.png",
+      "destination": "App/Icon-Small.png",
+      "sha256": "0cc0b8c595b23ed60cb9d1d37b33ada4dc361a72885535c6b87c169ee59e0c3e",
+      "dimensions": [
+        29,
+        29
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/Icon-Small@2x.png",
+      "destination": "App/Icon-Small@2x.png",
+      "sha256": "4022dbb2ae321da8d183f409fdb82816956467e1774d7e24f178e2121912fb31",
+      "dimensions": [
+        58,
+        58
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/Icon.png",
+      "destination": "App/Icon.png",
+      "sha256": "081308b7b7283f293b04bb61ed57d0d555a4fef93be1823e67d73b50539373cd",
+      "dimensions": [
+        57,
+        57
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/Icon@2x.png",
+      "destination": "App/Icon@2x.png",
+      "sha256": "643357af02656c1d20192761de80f3ae3482c5d5d58609d2fa72c963aaab2cb5",
+      "dimensions": [
+        114,
+        114
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/cover_placeholder.png",
+      "destination": "App/Assets/cover_placeholder.png",
+      "sha256": "2871605296e6efbb072e3860c57771fca94a3393927ce964bf51bd8d2bbf8049",
+      "dimensions": [
+        320,
+        320
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/cover_placeholder@2x.png",
+      "destination": "App/Assets/cover_placeholder@2x.png",
+      "sha256": "a7843ae64b4d487eaa0b6fcfd93fc702c86bdcac22a90f8ea1e2d01c86a0c9fe",
+      "dimensions": [
+        640,
+        640
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/download_icon.png",
+      "destination": "App/Assets/download_icon.png",
+      "sha256": "d13fc7cffde82fc261cdbcba14301804f6b969e7b032e44f3010d6f673a16749",
+      "dimensions": [
+        18,
+        22
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/download_icon@2x.png",
+      "destination": "App/Assets/download_icon@2x.png",
+      "sha256": "48f370b819cb5a672a185f13443c0b2f911e2314870456a56c29436390cc6828",
+      "dimensions": [
+        36,
+        44
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/find_icon.png",
+      "destination": "App/Assets/find_icon.png",
+      "sha256": "757a638a679da2f3a8e691a1851cf1620009355c7302e2d44fba9dd66525b9aa",
+      "dimensions": [
+        26,
+        26
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/find_icon@2x.png",
+      "destination": "App/Assets/find_icon@2x.png",
+      "sha256": "51d1f4d3914be0993ca83aaf159373b14ba916a91b815d3483f969dcc19da076",
+      "dimensions": [
+        52,
+        52
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/find_icon_activ.png",
+      "destination": "App/Assets/find_icon_activ.png",
+      "sha256": "ecda8474873b1dfcc45b0db0df37b28b464fb1105c260859feb4d7cc8c0d7fbd",
+      "dimensions": [
+        26,
+        26
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/find_icon_activ@2x.png",
+      "destination": "App/Assets/find_icon_activ@2x.png",
+      "sha256": "5bbdedb92b53bbbfeea8dc8a5eda3c9967fe67195d8d8ea439db79701bde1620",
+      "dimensions": [
+        52,
+        52
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/main_page_icon.png",
+      "destination": "App/Assets/main_page_icon.png",
+      "sha256": "bae264bc9ad91fca684e39b17fcf56de91da3767f6195f39c2323837538d18cc",
+      "dimensions": [
+        26,
+        26
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/main_page_icon@2x.png",
+      "destination": "App/Assets/main_page_icon@2x.png",
+      "sha256": "2abc7fd07841ab23a993820a5bcfa365e3eed743157a7bfca8336bd5240855e0",
+      "dimensions": [
+        52,
+        52
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/main_page_icon_active.png",
+      "destination": "App/Assets/main_page_icon_active.png",
+      "sha256": "3b7279d3df4b5aecbd2e12e26a073f9df8164daf7c36320236b8606fda65a69e",
+      "dimensions": [
+        26,
+        26
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/main_page_icon_active@2x.png",
+      "destination": "App/Assets/main_page_icon_active@2x.png",
+      "sha256": "b01364eb819b80b703e59363916e0016b01ae193cc9ebf77037adbf2b810e63f",
+      "dimensions": [
+        52,
+        52
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/pl_icon.png",
+      "destination": "App/Assets/pl_icon.png",
+      "sha256": "9ae5153252b4ef64cad28fa2e71a520f1072a3e43efde989f11d0331896bd006",
+      "dimensions": [
+        26,
+        26
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/pl_icon@2x.png",
+      "destination": "App/Assets/pl_icon@2x.png",
+      "sha256": "f1c39835c50967da8bacdcf4af457697f074a1709b8b25f0bc720466afed84f5",
+      "dimensions": [
+        52,
+        52
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/pl_icon_activ.png",
+      "destination": "App/Assets/pl_icon_activ.png",
+      "sha256": "0af31c99b96e0308a1d6016abc55a80e44d9a8a8701de48d4269ed9e5945731a",
+      "dimensions": [
+        26,
+        26
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/pl_icon_activ@2x.png",
+      "destination": "App/Assets/pl_icon_activ@2x.png",
+      "sha256": "0234a5c577898a61873fe54a2351aca66e6c2beb0d789e1d19f7b8adf2413d39",
+      "dimensions": [
+        52,
+        52
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/player_list.png",
+      "destination": "App/Assets/player_list.png",
+      "sha256": "c1c448254de7bcde7d5cffb70496b3dbbe676f00ddc94b5fbf70d3f4accdfaf3",
+      "dimensions": [
+        23,
+        21
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/player_list@2x.png",
+      "destination": "App/Assets/player_list@2x.png",
+      "sha256": "6c31017c9dd46acd38c26c2114dd0f23d48f14d4adbc077a11eefca54f754e1b",
+      "dimensions": [
+        46,
+        42
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/player_next.png",
+      "destination": "App/Assets/player_next.png",
+      "sha256": "0f147b2493064aec859b4eeabdcbc83f12b65373cc233af25afdbafec68f04e9",
+      "dimensions": [
+        30,
+        17
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/player_next@2x.png",
+      "destination": "App/Assets/player_next@2x.png",
+      "sha256": "9c58c8f7cd924442dba2bb81945cf3ce61ccbcbc98a3a851532f1cb8f01174d1",
+      "dimensions": [
+        60,
+        34
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/player_next_pressed.png",
+      "destination": "App/Assets/player_next_pressed.png",
+      "sha256": "e795e2ac5b66bd9e864f1722803e20a45a3e083c3db89ab539d24da835b57255",
+      "dimensions": [
+        30,
+        17
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/player_next_pressed@2x.png",
+      "destination": "App/Assets/player_next_pressed@2x.png",
+      "sha256": "49451cbdc9bfbdafb996a1dd77cfaf2b1bdee6952364a01f512ae675a79e8c80",
+      "dimensions": [
+        60,
+        34
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/player_pause.png",
+      "destination": "App/Assets/player_pause.png",
+      "sha256": "0a1174e9bac14d54c62284102554c23566cd7aee7afb0157e8de2ebde1b2d595",
+      "dimensions": [
+        18,
+        23
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/player_pause@2x.png",
+      "destination": "App/Assets/player_pause@2x.png",
+      "sha256": "ef2bc2fbe7ab2a0d95879eac5f4191325a0f2993e7c8485be8584c7ec4595084",
+      "dimensions": [
+        36,
+        46
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/player_pause_pressed.png",
+      "destination": "App/Assets/player_pause_pressed.png",
+      "sha256": "16d0a9290f21d502a5cd518a4d7825ba2d7c44779c247e2d2db55b38fd200035",
+      "dimensions": [
+        18,
+        23
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/player_pause_pressed@2x.png",
+      "destination": "App/Assets/player_pause_pressed@2x.png",
+      "sha256": "cea4ac93d6248e86666688ed83934ea5b6625af5e498df3344762764301c04e5",
+      "dimensions": [
+        36,
+        46
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/player_play.png",
+      "destination": "App/Assets/player_play.png",
+      "sha256": "908d0a009ce24003c35a818870c10251daa5365432a7d275170e650bae3dcbf5",
+      "dimensions": [
+        21,
+        25
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/player_play@2x.png",
+      "destination": "App/Assets/player_play@2x.png",
+      "sha256": "32705422478f95441c2c0cb4e8e6c6fd1db83fc5cb6f95bc12ed71dfdb921405",
+      "dimensions": [
+        42,
+        50
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/player_play_pressed.png",
+      "destination": "App/Assets/player_play_pressed.png",
+      "sha256": "68528d91614c51c75f695e97b2ea09dc0ab482ed86351302b09c7266e61e519a",
+      "dimensions": [
+        21,
+        25
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/player_play_pressed@2x.png",
+      "destination": "App/Assets/player_play_pressed@2x.png",
+      "sha256": "9b8c8d46c773a27132dab4debc8813600319cbb5efd7108fdfa4e13bde07aa3c",
+      "dimensions": [
+        42,
+        50
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/player_prev.png",
+      "destination": "App/Assets/player_prev.png",
+      "sha256": "dc1d427c4c28ca149281075a66712933bb79b71e3f21a60d2695f4e8a69e8f86",
+      "dimensions": [
+        30,
+        17
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/player_prev@2x.png",
+      "destination": "App/Assets/player_prev@2x.png",
+      "sha256": "03308ba43acb5bcb2204806e1b811ec131dbc61e408c8fff11767f8a43ef4c24",
+      "dimensions": [
+        60,
+        34
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/player_prev_pressed.png",
+      "destination": "App/Assets/player_prev_pressed.png",
+      "sha256": "91b0fabe2583fbb3608ca54e7d38ebc6a078c5eb991919915f49a53b6ca21126",
+      "dimensions": [
+        30,
+        17
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/player_prev_pressed@2x.png",
+      "destination": "App/Assets/player_prev_pressed@2x.png",
+      "sha256": "360f6ca3fa336ae6216c96bd3c677d51ee75b45428496329a00f7510b355a42e",
+      "dimensions": [
+        60,
+        34
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/player_repeat_off.png",
+      "destination": "App/Assets/player_repeat_off.png",
+      "sha256": "b5f3d2ef2c6140fcc0556deb422e8a126c400e7d8223bf98c7e4713cf23ddbf5",
+      "dimensions": [
+        21,
+        16
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/player_repeat_off@2x.png",
+      "destination": "App/Assets/player_repeat_off@2x.png",
+      "sha256": "2d1e363755540bd491eac58d3cba58a05a8d49e7398cad41f7c7f16256882b7f",
+      "dimensions": [
+        41,
+        33
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/player_repeat_on.png",
+      "destination": "App/Assets/player_repeat_on.png",
+      "sha256": "f960e8e3f7af1654dd9a6140921d3d0185163e97136c83ecf3e9cd6a92e269cd",
+      "dimensions": [
+        21,
+        16
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/player_repeat_on@2x.png",
+      "destination": "App/Assets/player_repeat_on@2x.png",
+      "sha256": "1abcff74543cfdc72bc24f06ccf2a15300fb166f06f535235ac645561efba433",
+      "dimensions": [
+        41,
+        33
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/player_repeat_track.png",
+      "destination": "App/Assets/player_repeat_track.png",
+      "sha256": "8ac3ea0e6054a5219246f9bfcac9e11a626ae95f2384073488fdab01fb6af4b1",
+      "dimensions": [
+        20,
+        16
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/player_repeat_track@2x.png",
+      "destination": "App/Assets/player_repeat_track@2x.png",
+      "sha256": "f7ee2dfc1af54b06d8d82c206c8ecb3c29f58116883fb1876aa26046cc11c52a",
+      "dimensions": [
+        40,
+        33
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/player_shuffle_off.png",
+      "destination": "App/Assets/player_shuffle_off.png",
+      "sha256": "d789ebb6eb6e2d324d203d42908cb66bb11528413c4a383765bf5790442dd347",
+      "dimensions": [
+        21,
+        16
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/player_shuffle_off@2x.png",
+      "destination": "App/Assets/player_shuffle_off@2x.png",
+      "sha256": "c3a90da37b8d955cb616e974f7edc6aa9cb5598fb066aec59c838f3b7a563694",
+      "dimensions": [
+        41,
+        33
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/player_shuffle_on.png",
+      "destination": "App/Assets/player_shuffle_on.png",
+      "sha256": "43a431b4d68a021b213056340c74eaba31d321d0aa5f5f1f9f4396a83ced8679",
+      "dimensions": [
+        21,
+        16
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/player_shuffle_on@2x.png",
+      "destination": "App/Assets/player_shuffle_on@2x.png",
+      "sha256": "0ee1add620c5c8fc60dedc9b9aa88810ab9b3dcabd7e0b26fbb29389eb4ce5f3",
+      "dimensions": [
+        41,
+        33
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/radio_icon.png",
+      "destination": "App/Assets/radio_icon.png",
+      "sha256": "d889595e11906666bf012577f23e733e372139eb25f6768951770f7951d998ac",
+      "dimensions": [
+        26,
+        26
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/radio_icon@2x.png",
+      "destination": "App/Assets/radio_icon@2x.png",
+      "sha256": "46f9ff3b718c0e11d896f1fe4b4f52a3a57def74e6b833916e6e9abfdf369337",
+      "dimensions": [
+        52,
+        52
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/radio_icon_activ.png",
+      "destination": "App/Assets/radio_icon_activ.png",
+      "sha256": "668428aeb679f2527a4e3ca18d990b416bfa005a4ea7a1ce5bf87b1cc63b373a",
+      "dimensions": [
+        26,
+        26
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    },
+    {
+      "source_member": "Payload/YandexMusic.app/radio_icon_activ@2x.png",
+      "destination": "App/Assets/radio_icon_activ@2x.png",
+      "sha256": "7c5e2142a99401a2e0f7d6155cab3541c400f08d7fd8a6423ef28a1bf8c3dc4b",
+      "dimensions": [
+        52,
+        52
+      ],
+      "original_bytes_preserved": true,
+      "visual_review": "approved"
+    }
+  ]
+}

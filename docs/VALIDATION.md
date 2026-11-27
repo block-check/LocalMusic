@@ -11,11 +11,12 @@
 
 | Suite | Результат | Что исполняется |
 |---|---|---|
-| Python unittest | 22 теста прошли | ZIP/Mach-O/ObjC metadata, ARM/Thumb, подписи; два теста запускают C harness |
+| Python unittest | 39 тестов прошли | ZIP/Mach-O/ObjC metadata, ARM/Thumb, подписи, импорт PNG, ресурсные отчёты; два теста запускают C harness |
 | HTTP rules C harness | 36 проверок прошли | Production Range/request/capability validators |
 | Transport rules C harness | 61 проверка прошла | Production числа, домены, framing и размеры |
 | API contract | 72 проверки прошли | Production API-клиент, JSON/XML/URL/MD5, фикстуры сети |
 | Credentials contract | 30 проверок прошли | Production Keychain-вызовы с тестовым SecItem backend |
+| Device OAuth | 103 проверки прошли | Production state machine: interval, pending, slowdown, expiry, cancellation; фикстуры учётки |
 | Content contract | 59 проверок прошли | Production LRC/TEXT/cover/signature/client, фикстуры сети |
 | Catalog contract | 47 проверок прошли | Production album/artist/playlist/wave normalization |
 | Queue contract | 4799 проверок прошли | Production repeat/shuffle, включая 100 повторных циклов |
@@ -23,11 +24,23 @@
 | Audio coordinator | 24 проверки прошли | Production notifications/remote routing и владение owner |
 | Library index | 49 проверок прошли | Production index/filter на настоящих файлах и symlink |
 | Proxy integration | 154 проверки прошли | Production loopback server с TCP, фикстура HTTPS upstream |
-| Transport integration | 34 проверки прошли | Production mbedTLS/HTTP с настоящим локальным TLS-сервером |
+| Transport integration | 53 проверки прошли | Production mbedTLS/HTTP с настоящим локальным TLS-сервером |
 
 Количество проверок не является процентом покрытия: несколько тысяч queue
 assertions относятся к повторению shuffle. Неподдерживаемые функции не
 считаются протестированными. Полный охват описан в `TEST_MATRIX.md`.
+
+## Статический анализ
+
+Все 18 актуальных Objective-C файлов приложения проверены Clang analyzer
+против настоящих SDK6.1 headers без диагностик; SHA256 совпадают с исходниками.
+Первый bounded-прогон дал таймаут на `LMContentClient`; отдельная повторная
+проверка с большим лимитом завершилась успешно. История не скрыта:
+`build/analyzer/verified-report.json` содержит объединённый результат и prior attempts.
+Синтаксическая ARMv7-проверка всех `.m`/`.c` также завершилась без диагностик.
+
+Воспроизведение для этой x86_64 VM: `python3 tools/analyze.py --timeout 240`.
+Таймаут или изменение исходников во время проверки явно означают NOT PASS.
 
 ## Что проверили сетевые стенды
 
@@ -55,5 +68,6 @@ assertions относятся к повторению shuffle. Неподдер�
 ## Следующий уровень
 
 Реальная iOS6 среда нужна для UIKit, AVPlayer, системного Keychain, фона,
-аудиопрерываний и давления памяти. Сейчас исследуется отдельный эмулятор;
-запуска iOS и приложения в нём пока не подтверждено. Телефон не изменялся.
+аудиопрерываний и давления памяти. Готовится отдельный qemu-ios/LightTouch
+эмулятор; состояние запуска фиксируется в `EMULATOR.md` отдельно от локальных
+тестов. Телефон не изменялся.

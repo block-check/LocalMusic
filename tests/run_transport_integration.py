@@ -55,7 +55,7 @@ def certificates(directory):
                 '-addext', 'basicConstraints=critical,CA:TRUE', '-addext', 'keyUsage=critical,keyCertSign,cRLSign')
     openssl('req', '-new', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'server.key',
             '-out', 'server.csr', '-subj', '/CN=api.music.yandex.net')
-    (directory / 'extensions').write_text('subjectAltName=DNS:api.music.yandex.net,DNS:fixture.storage.yandex.net,DNS:avatars.yandex.net\n'
+    (directory / 'extensions').write_text('subjectAltName=DNS:api.music.yandex.net,DNS:oauth.yandex.ru,DNS:fixture.storage.yandex.net,DNS:avatars.yandex.net\n'
                                         'basicConstraints=critical,CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\n'
                                         'extendedKeyUsage=serverAuth\n')
     openssl('x509', '-req', '-in', 'server.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key', '-CAcreateserial',
@@ -96,6 +96,14 @@ class Fixture:
                     if not data:
                         return
                     request.extend(data)
+                header_end = request.index(b'\r\n\r\n') + 4
+                fields = dict(line.split(b':', 1) for line in bytes(request[:header_end - 4]).split(b'\r\n')[1:])
+                length = int(next((value.strip() for key, value in fields.items() if key.lower() == b'content-length'), b'0'))
+                while len(request) < header_end + length:
+                    data = secured.recv(min(4096, header_end + length - len(request)))
+                    if not data:
+                        return
+                    request.extend(data)
                 self.requests.append(bytes(request))
                 path = bytes(request).split(b' ', 2)[1].decode()
                 fixtures = {
@@ -116,7 +124,16 @@ class Fixture:
                     '/bad-status': b'HTTP/2 200 OK\r\nContent-Length: 0\r\n\r\n',
                     '/bad-header': b'HTTP/1.1 200 OK\r\nBad Name: value\r\nContent-Length: 0\r\n\r\n',
                 }
-                if path == '/progressive':
+                if path in ['/device/code', '/token']:
+                    if b'return_redirect=1' in request[header_end:]:
+                        secured.sendall(b'HTTP/1.1 302 Found\r\nLocation: https://evil.example/\r\nContent-Length: 0\r\n\r\n')
+                    elif b'oversized_response=1' in request[header_end:]:
+                        secured.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 65537\r\n\r\n')
+                    else:
+                        body = b'{"error":"authorization_pending"}' if path == '/token' else b'{"user_code":"fixture"}'
+                        status = b'400 Bad Request' if path == '/token' else b'200 OK'
+                        secured.sendall(b'HTTP/1.1 ' + status + b'\r\nContent-Type: application/json\r\nContent-Length: ' + str(len(body)).encode() + b'\r\n\r\n' + body)
+                elif path == '/progressive':
                     secured.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhello')
                     time.sleep(1.0)
                     secured.sendall(b'world')
@@ -201,6 +218,32 @@ def run():
                 check(not report['success'] and report['errorCode'] != 0, (options, report))
             report = invoke('/length', method='POST')
             check(not report['success'] and report['responses'] == 0, ('POST blocked', report))
+            form = {'Content-Type': 'application/x-www-form-urlencoded', 'Accept': 'application/json'}
+            body = 'grant_type=device_code&code=fixture&client_id=public-fixture&client_secret=public-fixture-credential'
+            report = invoke('/token', url='https://oauth.yandex.ru/token', method='POST', body=body, headers=form, **{'async': True})
+            check(report['success'] and report['status'] == 400 and 'authorization_pending' in report.get('body', ''), ('OAuth JSON errors are returned to state machine', report))
+            wire = fixture.requests[-1]
+            check(wire.startswith(b'POST /token HTTP/1.1\r\n') and wire.endswith(body.encode()), 'actual TLS form body and POST request target')
+            check(b'Content-Length: ' + str(len(body)).encode() + b'\r\n' in wire and b'Authorization:' not in wire and b'Cookie:' not in wire, 'OAuth body framing and no account header/cookie')
+            report = invoke('/device/code', url='https://oauth.yandex.ru/device/code', method='POST', body='client_id=public-fixture', headers=form, **{'async': True})
+            check(report['success'] and report['status'] == 200 and 'user_code' in report.get('body', ''), ('OAuth code endpoint POST works', report))
+            for changes in [
+                {'url': 'https://oauth.yandex.ru/other'}, {'url': 'https://oauth.yandex.ru/token?extra=1'},
+                {'url': 'https://oauth.yandex.ru/%74oken'}, {'url': 'https://oauth.yandex.ru/token#fragment'},
+                {'url': 'https://api.music.yandex.net/token'}, {'url': 'https://fixture.storage.yandex.net/token'},
+                {'headers': {**form, 'Authorization': 'OAuth fixture-account-token'}},
+                {'headers': {**form, 'Cookie': 'fixture-cookie'}}, {'headers': {**form, 'Range': 'bytes=0-1'}},
+                {'headers': {'Content-Type': 'application/json'}}, {'body': ''}, {'body': 'x' * 65537}, {'method': 'GET'},
+            ]:
+                options = {'url': 'https://oauth.yandex.ru/token', 'method': 'POST', 'body': body, 'headers': form, 'async': True}
+                options.update(changes)
+                previous = len(fixture.requests)
+                report = invoke('/token', **options)
+                check(not report['success'] and len(fixture.requests) == previous, ('OAuth policy rejects before connection', changes.keys(), report))
+            for body in ['return_redirect=1', 'oversized_response=1']:
+                previous = len(fixture.requests)
+                report = invoke('/token', url='https://oauth.yandex.ru/token', method='POST', body=body, headers=form, **{'async': True})
+                check(not report['success'] and len(fixture.requests) == previous + 1, ('OAuth redirect/oversized body rejected', report))
         finally:
             fixture.close()
     print('Transport integration checks:', checks, 'failures: 0')

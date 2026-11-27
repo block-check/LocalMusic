@@ -7,6 +7,7 @@ import plistlib
 import struct
 import zipfile
 from audit_ipa import macho, region, unpack
+from import_legacy_assets import png_dimensions
 
 
 def verify_code_directory(binary, directory):
@@ -87,8 +88,10 @@ def verify_package(path):
             raise ValueError('Missing CA certificates')
         for name, size in [('Icon.png', 57), ('Icon@2x.png', 114)]:
             icon = archive.read(base + name)
-            if icon[:8] != b'\x89PNG\r\n\x1a\n' or struct.unpack('>2I', icon[16:24]) != (size, size):
+            if png_dimensions(icon) != (size, size):
                 raise ValueError('Invalid application icon')
+        for name in ['player_play.png', 'player_pause.png', 'player_prev.png', 'player_next.png', 'cover_placeholder.png']:
+            png_dimensions(archive.read(base + 'Assets/' + name))
         for name in ['mbedtls-LICENSE', 'mbedtls-NOTICE.txt', 'CA_README.md', 'MPL-2.0.txt']:
             archive.getinfo(base + 'Licenses/' + name)
         print('Verified ARMv7 iOS6 package; page hashes:', ', '.join(verify_signature(binary)))

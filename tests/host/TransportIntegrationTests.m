@@ -21,7 +21,7 @@ static void CrashTrace(int signalNumber) {
 int __real_getaddrinfo(const char *, const char *, const struct addrinfo *, struct addrinfo **);
 int __wrap_getaddrinfo(const char *node, const char *service, const struct addrinfo *hints, struct addrinfo **result) {
     if (!node || !service || strcmp(service, "443") ||
-        (strcmp(node, "api.music.yandex.net") && strcmp(node, "fixture.storage.yandex.net") && strcmp(node, "avatars.yandex.net") && strcmp(node, "wrong.music.yandex.net"))) return EAI_NONAME;
+        (strcmp(node, "api.music.yandex.net") && strcmp(node, "oauth.yandex.ru") && strcmp(node, "fixture.storage.yandex.net") && strcmp(node, "avatars.yandex.net") && strcmp(node, "wrong.music.yandex.net"))) return EAI_NONAME;
     return __real_getaddrinfo("127.0.0.1", getenv("LMTEST_PORT"), hints, result);
 }
 static IMP originalBundlePath;
@@ -51,13 +51,23 @@ int main(int argc, char **argv) {
     NSDictionary *headers = [options objectForKey:@"headers"];
     for (NSString *key in headers) [request setValue:[headers objectForKey:key] forHTTPHeaderField:key];
     if ([options objectForKey:@"method"]) [request setHTTPMethod:[options objectForKey:@"method"]];
+    if ([options objectForKey:@"body"]) [request setHTTPBody:[[options objectForKey:@"body"] dataUsingEncoding:NSUTF8StringEncoding]];
     __block NSUInteger responseCount = 0, chunks = 0, bytes = 0;
     __block NSInteger status = 0;
     __block double firstChunk = -1;
     __block BOOL sawRange = NO;
     double started = Now();
-    NSError *error = nil;
-    BOOL success = [LMHTTPTransport streamRequest:request response:^BOOL(NSHTTPURLResponse *response) {
+    __block NSError *error = nil;
+    __block NSString *returnedBody = nil;
+    __block BOOL success = NO;
+    if ([[options objectForKey:@"async"] boolValue]) {
+        NSOperation *operation = [LMHTTPTransport sendRequest:request completion:^(NSData *data, NSHTTPURLResponse *response, NSError *failure) {
+            responseCount = response ? 1 : 0; status = response.statusCode;
+            bytes = data.length; success = failure == nil; error = [failure retain];
+            returnedBody = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+        }];
+        [operation waitUntilFinished];
+    } else success = [LMHTTPTransport streamRequest:request response:^BOOL(NSHTTPURLResponse *response) {
         responseCount++; status = response.statusCode;
         sawRange = [[response allHeaderFields] objectForKey:@"content-range"] != nil;
         return ![[options objectForKey:@"abortHeaders"] boolValue];
@@ -74,7 +84,12 @@ int main(int argc, char **argv) {
         [NSNumber numberWithUnsignedInteger:bytes], @"bytes", [NSNumber numberWithDouble:firstChunk], @"firstChunk",
         [NSNumber numberWithDouble:Now() - started], @"elapsed", [NSNumber numberWithBool:sawRange], @"contentRange",
         [NSNumber numberWithInteger:error ? error.code : 0], @"errorCode", nil];
+    if (returnedBody) {
+        NSMutableDictionary *withBody = [NSMutableDictionary dictionaryWithDictionary:report];
+        [withBody setObject:returnedBody forKey:@"body"]; report = withBody;
+    }
     NSData *json = [NSJSONSerialization dataWithJSONObject:report options:0 error:NULL];
     fwrite(json.bytes, 1, json.length, stdout); fputc('\n', stdout);
+    [returnedBody release]; if ([[options objectForKey:@"async"] boolValue]) [error release];
     [pool drain]; return 0;
 }

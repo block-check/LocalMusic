@@ -2,6 +2,7 @@
 #import "LMPlaybackQueue.h"
 #import "LMAudioCoordinator.h"
 #import "LMLibraryIndex.h"
+#import "LMVisualAssets.h"
 
 @implementation LPLibraryController
 - (BOOL)canBecomeFirstResponder { return YES; }
@@ -47,9 +48,9 @@
     _statusLabel.textAlignment = NSTextAlignmentCenter;
     _statusLabel.font = [UIFont systemFontOfSize:14];
     self.tableView.tableFooterView = _statusLabel;
-    UIBarButtonItem *previous = [[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemRewind target:self action:@selector(previousTrack)] autorelease];
-    _playButton = [[UIBarButtonItem alloc] initWithTitle:@"Играть" style:UIBarButtonItemStyleBordered target:self action:@selector(togglePlayback)];
-    UIBarButtonItem *next = [[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFastForward target:self action:@selector(nextTrack)] autorelease];
+    UIBarButtonItem *previous = [LMVisualAssets buttonWithAsset:@"player_prev" label:@"Предыдущий трек" target:self action:@selector(previousTrack)];
+    _playButton = [[LMVisualAssets playPauseButtonWithTarget:self action:@selector(togglePlayback)] retain];
+    UIBarButtonItem *next = [LMVisualAssets buttonWithAsset:@"player_next" label:@"Следующий трек" target:self action:@selector(nextTrack)];
     UIBarButtonItem *space = [[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:NULL] autorelease];
     UIBarButtonItem *space2 = [[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:NULL] autorelease];
     self.toolbarItems = [NSArray arrayWithObjects:previous, space, _playButton, space2, next, nil];

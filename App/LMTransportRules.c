@@ -21,6 +21,13 @@ int LMTransportParseCount(const char *text, unsigned radix, unsigned long long *
     *result = value; return 1;
 }
 int LMTransportAPIHostAllowed(const char *host) { return equal(host, "api.music.yandex.net"); }
+int LMTransportOAuthRequestAllowed(const char *host, const char *method, const char *path, size_t bodyLength) {
+    return equal(host, "oauth.yandex.ru") && method && !strcmp(method, "POST") && path &&
+        (!strcmp(path, "/device/code") || !strcmp(path, "/token")) && bodyLength > 0 && bodyLength <= 65536;
+}
+int LMTransportOAuthStatusAllowed(unsigned status) {
+    return status == 200 || status == 400 || status == 401 || status == 403 || status == 429;
+}
 int LMTransportMediaHostAllowed(const char *host) {
     static const char *suffixes[] = {"storage.yandex.net", "storage.yandex.ru", "mds.yandex.net", "music.yandex.net", "music.yandex.ru", "strm.yandex.net", "strm.yandex.ru"};
     if (!host || !*host) return 0;

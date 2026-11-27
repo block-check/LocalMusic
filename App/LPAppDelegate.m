@@ -2,6 +2,7 @@
 #import "LPLibraryController.h"
 #import "LMOnlineController.h"
 #import "LMAudioCoordinator.h"
+#import "LMVisualAssets.h"
 
 @implementation LPAppDelegate
 @synthesize window = _window;
@@ -12,10 +13,12 @@
     self.window = [[[UIWindow alloc] initWithFrame:[[UIScreen mainScreen] bounds]] autorelease];
     LPLibraryController *library = [[[LPLibraryController alloc] initWithStyle:UITableViewStylePlain] autorelease];
     UINavigationController *navigation = [[[UINavigationController alloc] initWithRootViewController:library] autorelease];
-    navigation.tabBarItem = [[[UITabBarItem alloc] initWithTitle:@"На устройстве" image:nil tag:0] autorelease];
+    navigation.tabBarItem = [[[UITabBarItem alloc] initWithTitle:@"На устройстве" image:[LMVisualAssets image:@"main_page_icon"] tag:0] autorelease];
+    [navigation.tabBarItem setFinishedSelectedImage:[LMVisualAssets image:@"main_page_icon_active"] withFinishedUnselectedImage:[LMVisualAssets image:@"main_page_icon"]];
     LMOnlineController *online = [[[LMOnlineController alloc] initWithStyle:UITableViewStylePlain] autorelease];
     UINavigationController *onlineNavigation = [[[UINavigationController alloc] initWithRootViewController:online] autorelease];
-    onlineNavigation.tabBarItem = [[[UITabBarItem alloc] initWithTitle:@"Яндекс" image:nil tag:1] autorelease];
+    onlineNavigation.tabBarItem = [[[UITabBarItem alloc] initWithTitle:@"Яндекс" image:[LMVisualAssets image:@"find_icon"] tag:1] autorelease];
+    [onlineNavigation.tabBarItem setFinishedSelectedImage:[LMVisualAssets image:@"find_icon_activ"] withFinishedUnselectedImage:[LMVisualAssets image:@"find_icon"]];
     UITabBarController *tabs = [[[UITabBarController alloc] init] autorelease];
     tabs.viewControllers = [NSArray arrayWithObjects:navigation, onlineNavigation, nil];
     self.window.rootViewController = tabs;

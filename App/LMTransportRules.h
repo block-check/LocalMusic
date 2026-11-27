@@ -7,6 +7,9 @@ int LMTransportParseCount(const char *text, unsigned radix, unsigned long long *
 int LMTransportMediaHostAllowed(const char *host);
 int LMTransportResourceHostAllowed(const char *host);
 int LMTransportAPIHostAllowed(const char *host);
+/* Exact OAuth origin/endpoints; form bodies are bounded and never streamed. */
+int LMTransportOAuthRequestAllowed(const char *host, const char *method, const char *path, size_t bodyLength);
+int LMTransportOAuthStatusAllowed(unsigned status);
 /* HTTP field names and encoding values supplied here are normalized lowercase.
  * Duplicate Content-Length / Transfer-Encoding must be rejected before calling. */
 int LMTransportFramingHeader(const char *lowercaseName);
