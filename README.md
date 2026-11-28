@@ -12,9 +12,7 @@ backend or third-party token service is required.
 
 **No third-party proxy servers or token forwarding.** LocalMusic connects
 directly to Yandex's API/OAuth endpoints and Yandex media CDNs; it does not send
-your authentication token to a project-operated or third-party server. Tokens
-obtained through built-in sign-in have an explicit music-only scope
-(`music:content music:read music:write`), without payment or messaging access.
+your authentication token to a project-operated or third-party server.
 
 In contrast, [static analysis of YMusic6 version 1.1.60](https://github.com/kvertizol/YMusic6)
 shows that its track/artist search sends the user's Yandex authentication token
