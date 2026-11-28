@@ -53,7 +53,7 @@ file offset равен VA минус `0x4000`. Thumb bit убран из адр�
 | `0x5d208`–`0x5d252` | Для типов `album`, `playlist`, `book` вызывается отдельный `catalogSearchForText:type:token:error:` |
 | `0x5d26e`–`0x5d296` | Проверяются строки типов `track` и `artist`; только они проходят в следующую ветвь |
 | `0x5d2b6` | `formEscape:` кодирует поисковую строку |
-| `0x5d2ce` | В `r2` помещён CFString `https://<original-third-party-host>/v1/search?q=%@&type=%@` (объект `0xe58cc`) |
+| `0x5d2ce` | В `r2` помещён CFString `https://ymusic6.sixlabs.ru/v1/search?q=%@&type=%@` (объект `0xe58cc`) |
 | `0x5d2da` | `stringWithFormat:` формирует URL, результат сохранён в `r4` |
 | `0x5d2e8` | `mov r2, r11`: токен передаётся аргументом `headers:` |
 | `0x5d2f0` | Вызов `headers:`; результат затем перенесён в `r3` |

@@ -1,0 +1,59 @@
+# Instructions for contributors and coding agents
+
+## Target and architecture
+
+- Target iPhone 3GS, ARMv7, iOS 6.1.6 with jailbreak; minimum deployment iOS 6.0.
+- Keep Objective-C manual reference counting and Blocks ownership correct.
+  Build against the real iPhoneOS 6.1 headers; avoid newer UIKit APIs.
+- Own application text is English. Repository explanations may be Russian.
+- Use direct Yandex API/OAuth and validated Yandex media/CDN hosts. Do not add
+  a third-party token service, telemetry or application backend.
+- Keep TLS certificate/hostname verification, HTTPS and redirect restrictions.
+  OAuth belongs only on the API/OAuth request paths that explicitly need it;
+  never forward it, cookies or the client marker to signed CDN resources.
+- Device login must explicitly request `music:content music:read music:write`.
+  Read-only live-test login requests only `music:content music:read`.
+  Never omit scope or request payments/messaging/account-wide rights.
+
+## Existing product decisions
+
+- Maintain `docs/USER_BACKLOG.md`; distinguish implemented, released,
+  locally tested and confirmed on the phone.
+- Preserve the working keyboard swipe behavior; no extra dismissal button.
+- Collection uses native UIActionSheet. Repeat belongs in Player, not Collection.
+- Restore the last track/queue paused without opening Player on startup.
+- New selections must supersede stalled preparation. My Wave appends history.
+- Local Music is optional behind `--local-library`, excluded by default.
+- Emulator work was canceled by the user. Do not start/resume QEMU or prepare
+  more emulator tooling unless explicitly requested. Preserve existing guests.
+
+## Verification
+
+- `make test-unit`: portable Python checks; some LLVM-dependent tests can skip.
+- `make test`: full host contracts and loopback TLS integrations after bootstrap.
+- `make build` and `python3 tools/verify_build.py build/LocalMusic.ipa`:
+  compile/sign/package checks, not proof of iPhone behavior.
+- `python3 tools/analyze.py --file ChangedSource.m`: targeted SDK static analysis.
+- `python3 live-tests/run.py --test` contacts real services if a token exists.
+  Run only when the task authorizes account network testing. Missing token is
+  SKIP; never automatically start login. See `live-tests/README.md`.
+- Synthetic responses and host tests do not prove UIKit/AVPlayer behavior or
+  complete live lyrics. Report these limits accurately.
+
+## Secrets, files and releases
+
+- Never print, commit or attach account tokens, `.env.local`, Keychain data,
+  cookies, device codes, signed URLs or personal API response bodies.
+- Use `live-tests/config.py` for private token storage; do not source env files,
+  put tokens in command arguments, or open the real env file for inspection.
+- Keep SDKs, toolchains, original IPA, firmware, audit dumps, logs and build
+  products outside Git. Preserve selected reviewed PNG source assets and their
+  provenance manifest. Do not delete local artifacts as part of cleanup.
+- Keep third-party notices intact. MIT covers original code; imported graphics
+  and other third-party resources retain their own rights (see LICENSING.md).
+- Version all necessary source, tests, documentation and these instructions.
+  Before a release, freeze inputs, run relevant checks, build once and verify
+  the manifest against the exact IPA being distributed.
+- Put versioned IPA/checksum/validation attachments in `build/releases/`, not
+  Git. Releases attach them separately to a Git tag; see `docs/RELEASING.md`.
+- Do not push, publish a release, or contact other people unless requested.

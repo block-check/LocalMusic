@@ -6,6 +6,46 @@ __pycache__/
 *.pyc
 toolchain/
 
+# Compiler outputs, downloaded firmware and local working files.
+*.o
+*.a
+*.bc
+*.app/
+*.dSYM/
+*.ipsw
+*.qcow2
+*.img
+*.raw
+*.dmg
+*.zip
+*.tar
+*.tar.gz
+*.tar.xz
+*.7z
+*.so
+*.dylib
+*.log
+*.tmp
+*.temp
+*.swp
+*.swo
+*~
+.DS_Store
+/core
+/core.[0-9]*
+.cache/
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Private signing material; the public bundled CA remains tracked.
+*.key
+*.p12
+*.pfx
+*.mobileprovision
+
 # Local live-test credentials. Never commit tokens.
 .env
 .env.*

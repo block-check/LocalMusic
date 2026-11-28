@@ -1,118 +1,177 @@
-# LocalMusic для iPhone 3GS
+# LocalMusic
 
-Независимый клиент Яндекс Музыки и локальный плеер для iOS 6.1.6 с jailbreak.
-Собственные исходники Objective-C/C; иконки и графика взяты из предоставленного
-пользователем старого IPA после визуальной проверки (см. `docs/ASSETS.md`). Серверная часть
-не используется. Статический разбор исходного приложения описан в
-[отчёте](docs/ORIGINAL_AUDIT.md).
+Native Yandex Music client for jailbroken iOS 6 devices, with streaming,
+collections, artwork and lyrics.
 
-**Пользователь подтвердил вход и воспроизведение на iPhone 3GS / iOS 6.1.6
-в 0.2.2. Новая 0.2.8 собрана; новые функции ещё требуют
-проверки на телефоне. Полный функциональный паритет пока не достигнут.**
-Охват: [матрица](docs/TEST_MATRIX.md), [список замечаний](docs/USER_BACKLOG.md).
+Built for **iPhone 3GS running iOS 6.1.6**. The application uses independent
+Objective-C/C sources, manual reference counting and an ARMv7 build targeting
+iOS 6.0. It talks directly to Yandex's API and media servers; no companion
+backend or third-party token service is required.
 
-Актуальный IPA: `build/releases/LocalMusic-0.2.8.ipa` (775040 байт).
-SHA256: `b3159fd5394a097334d30436e89b767822830122cace4bfa44dd8a59b44403a8`.
-В 0.2.8 вход явно запрашивает только `music:content music:read music:write`:
-каталог, чтение коллекции и изменения для лайков. PaymentSDK, мессенджер и
-другие сервисы не запрашиваются. Уже выданные токены не сужаются обновлением.
-Исправлена проверка сервера слов: реальный ответ использует singular `lyric`,
-а прежний exact pin ожидал plural `lyrics`. Учётные live-проверки используют
-прямой API, production TLS и точный CA приложения; токен хранится вне Git.
-Полученный короткий LRC не доказывает доставку полного текста песни.
-В 0.2.5 Collection снова использует системный UIActionSheet, Repeat перенесён
-под ползунок портретного Player, а Player/Shuffle — стандартные кнопки панели.
-Последний трек, очередь и позиция восстанавливаются на паузе; при запуске
-остаётся обычный экран коллекции. Поиск использует собственный ограниченный
-JSON-декодер и общую модель результатов. В 0.2.6 исправлен отказ декодера из-за повторных полей albums: настоящий
-ответ Яндекса успешно разбирается в 20 треков. Repeat уменьшен до исходного
-размера и выровнен по времени. Новый путь нужно проверить на iPhone. Проверки и их ограничения описаны в
-[SEARCH_COMPATIBILITY.md](docs/SEARCH_COMPATIBILITY.md).
+This is an independent project, not an official Yandex application. The API and
+public OAuth compatibility profile are external dependencies that may change.
 
-В 0.2.7 My Wave дописывает партии в очередь с сохранением Previous-истории,
-текущий трек выделяется в списке, запрос очищается при выходе из поиска.
-Для lyrics исправлена передача client profile, добавлен выбор TEXT по metadata
-и сквозной TLS-стенд. Загрузка с реальным аккаунтом ещё требует проверки iPhone.
+## Download and install
 
-## Реализованное ядро
+Current build: **0.2.8** (build 10).
 
-- Поиск треков, артистов, альбомов и плейлистов через прямой API Яндекса.
-- Коллекция, страницы любимых треков и базовая волна.
-- Пользовательский OAuth-токен хранится в Keychain без сохранения в defaults.
-- Независимый HTTPS-транспорт mbedTLS с CA bundle, SNI и проверкой сертификата.
-- Прогрессивное MP3-воспроизведение: HTTPS-поток → внутренний HTTP-мост
-  `127.0.0.1` → AVPlayer. Мост поддерживает Range/206/416; весь трек заранее
-  не загружается. Работу перемотки AVPlayer на iOS6 нужно испытать отдельно.
-- Опционально, с `--local-library`: сохранение MP3 для офлайна и Documents-библиотека
-  с поиском, очередью и управлением воспроизведением. В обычной сборке они скрыты.
-- Обложки, LRC/TEXT, подсветка и переход по строке, ползунок перемотки.
-- Повтор, перемешивание и общий координатор кнопок наушников.
+Locally, the versioned IPA is `build/releases/LocalMusic-0.2.8.ipa`.
+Published IPAs belong in the repository's **Releases** section, as attached
+files. GitHub's automatically generated source archives are not installable apps.
+No GitHub release has been published from this checkout yet.
 
-Вход — по коду устройства: подтверждение выполняется в современном браузере
-на Mac или другом устройстве, приложение самостоятельно получает токен через
-TLS 1.2. Используется опубликованный профиль совместимости Music-клиента;
-это внешняя зависимость, описанная в [AUTHORIZATION.md](docs/AUTHORIZATION.md).
-Ручной ввод собственного токена также доступен. Пользователь дошёл до сохранения
-токена на iOS 6: в 0.2.0 оно завершилось ошибкой из-за отсутствия Keychain
-entitlements; в 0.2.1 пользователь подтвердил успешный вход и сохранённую сессию. См. [исправление подписи](docs/KEYCHAIN_SIGNING.md).
-Для полного MP3 требуется соответствующий доступ сервиса; HLS/preview не
-подменяются полными треками. EQ, жанры волны, аудиокниги и
-остальные пробелы явно перечислены в матрице. Воспроизведение 0.2.2 подтверждено пользователем на настоящем iPhone. Собственный текст интерфейса — английский.
+SHA256 of the current IPA:
 
-## Сборка
+```text
+b3159fd5394a097334d30436e89b767822830122cace4bfa44dd8a59b44403a8
+```
 
-```bash
+Installation requires a jailbroken device configured to run ad-hoc signed apps.
+See [device installation and checks](docs/DEVICE_TEST.md). Successful compilation
+and signature checks do not establish installation or playback on every device.
+
+## Features
+
+- Direct search for tracks, artists, albums and playlists.
+- Liked tracks and albums, collection browsing, and artist/album/playlist pages.
+- Progressive MP3 streaming, seek controls, shuffle, repeat and headset controls.
+- My Wave batches append to the queue, preserving previous-track history.
+- Cover artwork, LRC/TEXT lyrics, timed-line highlighting and navigation.
+- Portrait and landscape Player, with artist navigation.
+- Last track, queue and position restore paused without opening Player at startup.
+- Optional local Documents library, excluded from the default build and enabled
+  with `--local-library`.
+
+Full playback requires the appropriate Yandex service entitlement. The client
+uses supported full-track responses rather than substituting previews. See the
+[feature/test matrix](docs/TEST_MATRIX.md) and [user backlog](docs/USER_BACKLOG.md)
+for incomplete features and device feedback.
+
+## Sign-in and privacy
+
+**No third-party proxy servers or token forwarding.** LocalMusic connects
+directly to Yandex's API/OAuth endpoints and Yandex media CDNs; it does not send
+your authentication token to a project-operated or third-party server. Tokens
+obtained through built-in sign-in have an explicit music-only scope
+(`music:content music:read music:write`), without payment or messaging access.
+In contrast, [static analysis of YMusic6 version 1.1.60](docs/ORIGINAL_AUDIT.md)
+shows that its track/artist search sends the user's Yandex authentication token
+in the `Authorization: OAuth ...` header to its own server at
+`https://ymusic6.sixlabs.ru/v1/search`.
+
+Choose device-code sign-in and confirm the code on Yandex in a modern browser
+on another device. iOS 6 does not need to run the modern login page. The app
+explicitly requests only:
+
+```text
+music:content music:read music:write
+```
+
+The write permission supports liking/unliking tracks. PaymentSDK, messaging,
+Disk and unrelated account rights are not requested. Updating the app does not
+narrow an existing token: sign out and sign in again to obtain a scoped token.
+Manual token import retains the permissions of the token supplied.
+
+The access token is stored in the device's private Keychain. It is never sent to
+media CDNs; signed resource requests do not carry account authorization or
+cookies. HTTPS certificate and hostname verification remain enabled. The local
+`127.0.0.1` streaming proxy runs on the phone itself, not on an external server.
+See [authorization details](docs/AUTHORIZATION.md).
+
+## Current status
+
+The user confirmed sign-in and music playback on a physical iPhone 3GS in 0.2.2.
+Later fixes still require device feedback. Build 0.2.8 includes music-only OAuth
+and accepts the actual singular `music-lyric.s3-private.mds.yandex.net` lyrics
+host, which the previous plural-only check rejected.
+
+The full local suite passes, including 134 OAuth checks and 30 connected lyrics
+scenarios. Actual read-only requests with the app's CA and production TLS reached
+search, account, catalog, artwork and streaming endpoints. Live lyrics produced
+a very short LRC response: complete song lyrics are **not yet verified**.
+Local/host checks do not establish UIKit, AVPlayer, backgrounding or phone memory
+behavior. See [validation records](docs/VALIDATION.md).
+
+## Build
+
+The documented development environment is Ubuntu 24.04 x86_64, including Lima on
+an Apple silicon Mac. Python 3.10+ is required. Build dependencies are downloaded
+locally into the ignored `toolchain/` directory; an iPhoneOS 6.1 SDK is required.
+Review [toolchain sources, SDK requirements and hashes](docs/BUILD_TOOLCHAIN.md).
+
+```sh
 python3 tools/bootstrap_toolchain.py
 python3 tools/build_mbedtls.py
 python3 tools/build.py --check
 python3 tools/build.py
+python3 tools/verify_build.py build/LocalMusic.ipa
 ```
 
-Инструменты загружаются локально в игнорируемый `toolchain/`; системные
-пакеты не устанавливаются. Источники, версии, хеши и требования к SDK:
-[BUILD_TOOLCHAIN.md](docs/BUILD_TOOLCHAIN.md).
-Можно задать собственные `SDKROOT`, `CLANG`, `LD64`, `LDID`.
+Output: `build/LocalMusic.ipa`, ARMv7, minimum iOS 6.0, ad-hoc signed.
+Override `SDKROOT`, `CLANG`, `LD64` and `LDID` if using your own tools.
+The optional local-library variant is built separately:
 
-Результат: `build/LocalMusic.ipa`, ARMv7, minimum iOS6.0, ad-hoc подпись.
-По умолчанию открывается онлайн-клиент. `python3 tools/build.py --local-library`
-создаёт отдельный `build/local-library/LocalMusic.ipa` с локальной библиотекой.
-Установка требует настроенной поддержки таких приложений на jailbreak.
-Успешная сборка не подтверждает установку, авторизацию и аудио на устройстве.
+```sh
+python3 tools/build.py --local-library
+```
 
-## Локальные тесты
+It writes `build/local-library/LocalMusic.ipa`.
 
-```bash
+## Tests
+
+Portable Python checks, without an account or SDK:
+
+```sh
+python3 tools/test_all.py --unit-only
+```
+
+LLVM-dependent C harness tests skip when their tools are absent. GitHub Actions
+also executes the production C rules using the host compiler. Full Foundation,
+queue, transport and loopback TLS contracts require bootstrapped host libraries:
+
+```sh
+python3 tools/bootstrap_toolchain.py
 python3 tools/bootstrap_host_tests.py
 python3 tools/test_all.py
 ```
 
-Это тесты настоящего API-кода под GNUstep, переносимого C-кода и сетевых
-компонентов с локальными фикстурами. Они не являются эмуляцией iOS.
-Тестовые токены вымышлены, личная учётная запись для локальных тестов не нужна.
-Сетевым integration-тестам нужны разрешённые loopback-сокеты.
+These tests use synthetic credentials and local fixtures. They do not start an
+iOS emulator or contact a real account. See [test coverage](docs/TEST_MATRIX.md).
+Emulator work was canceled by project decision.
 
-Отдельный Foundation test executable для iOS6:
+Real read-only API checks are opt-in:
 
-```bash
-python3 tools/build_ios_contract_tests.py
+```sh
+python3 live-tests/run.py --test
 ```
 
-Семь программ будут в `build/ios-contract-tests/<suite>/`; здесь они только
-собираются. UIKit, Keychain, AVPlayer, фон и память iPhone проверяются по
-[DEVICE_TEST.md](docs/DEVICE_TEST.md).
+Without a token, each component reports **SKIP** and sends no requests. With a
+token, the suite contacts Yandex. Store `YANDEX_MUSIC_TOKEN` privately in the
+environment or an ignored, mode 0600 `.env.local`; never commit or paste it into
+issues. The test login requests only `music:content music:read`. See
+[live-test setup and limits](live-tests/README.md).
 
-Изолированный UIKit/audio smoke IPA: `python3 tools/build_ios_smoke.py`.
-В нём синтетические музыка/обложка/текст, отдельный Keychain namespace и нет
-личного аккаунта. Это тестовая сборка для эмулятора, не основной клиент.
+## Repository and releases
 
-## Статический анализ IPA
+Source, reviewed assets, tests, documentation and [agent instructions](AGENTS.md)
+are tracked. Original IPAs, SDKs, downloaded toolchains, build products, audit
+dumps and credentials are excluded. Release IPAs and checksum/validation files
+are uploaded separately as GitHub Release attachments, not committed to Git.
 
-```bash
-python3 tools/audit_ipa.py /path/to/original.ipa --output audit/original.json
-python3 tools/objc_inventory.py audit/original.bin --output audit/objc.json \
-  --disassembly audit/all-methods.txt --all-text audit/full-text
-```
+- [Contributing](CONTRIBUTING.md)
+- [Creating and uploading releases](docs/RELEASING.md)
+- [Release notes for 0.2.8](docs/releases/0.2.8.md)
+- [Original application audit](docs/ORIGINAL_AUDIT.md)
+- [Asset provenance](docs/ASSETS.md)
 
-Оригинальные бинарники, SDK и полные листинги исключены из Git. Анализатор
-не запускает оригинал. Линейный дизассемблер не заменяет ручной анализ всех
-ветвей и не восстанавливает точные исходники из машинного кода.
+Some historical research and device-feedback documents are in Russian; the
+application's own interface text and this README are English.
+
+## License
+
+Original code, tests, tooling and documentation use the [MIT License](LICENSE).
+Imported graphics and other third-party material are excluded from that grant
+and retain their own rights. In particular, a redistribution license for the
+imported legacy artwork has not been supplied. See [license scope and notices](LICENSING.md)
+before distributing source or IPA packages. The project grants no rights to
+Yandex/Apple trademarks or music content.

@@ -1,0 +1,30 @@
+name: Portable checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Python tests without SDK or account
+        run: python3 tools/test_all.py --unit-only
+      - name: Production C rule harnesses
+        shell: bash
+        run: |
+          for spec in LMHTTPRules:http_rules_harness LMTransportRules:transport_rules LMLandscapeState:landscape_state LMIconLayout:icon_layout; do
+            source_name="${spec%%:*}"
+            harness_name="${spec#*:}"
+            cc -std=c99 -Wall -Wextra -Werror -I App "App/$source_name.c" "tests/$harness_name.c" -lm -o "$RUNNER_TEMP/$harness_name"
+            "$RUNNER_TEMP/$harness_name"
+          done
