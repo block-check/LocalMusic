@@ -339,9 +339,31 @@ static void TestMetadataFormat(void) {
     CHECK(!result && failure.code==403 && requests.count==1 && [[failure.userInfo objectForKey:@"format"] isEqual:@"TEXT"],"metadata-guided TEXT403 never blindly retries another format");
     Reset();
 }
+static void TestLyricsResourcePolicy(void) {
+    NSArray *hosts=[NSArray arrayWithObjects:@"music-lyrics.s3-private.mds.yandex.net",@"music-lyrics.s3.mds.yandex.net",@"storage.mds.yandex.net",nil];
+    for(NSString *host in hosts) {
+        Reset();NSString *address=[NSString stringWithFormat:@"https://%@/PRIVATE-PATH?X-Amz-Signature=PRIVATE-SIGNATURE",host];
+        NSError *validation=nil;CHECK([LMContentParser lyricsResourceURLForString:address error:&validation]!=nil && !validation,"existing shared trusted media families accept lyrics signed resources");
+        LyricsMetadata(address);Body(@"[00:01]Fixture text");__block NSDictionary *result=nil;__block NSError *error=nil;
+        [[LMContentClient sharedClient] lyricsForTrackID:@"123" completion:^(id r,NSError *e){result=r;error=e;}];
+        CHECK(result && !error && requests.count==2,"trusted metadata flows through real lyrics client to alias resource");
+        NSURLRequest *resource=requests.count>1?[requests objectAtIndex:1]:nil;
+        CHECK([[resource.URL host] isEqual:host] && ![resource valueForHTTPHeaderField:@"Authorization"] && ![resource valueForHTTPHeaderField:@"X-Yandex-Music-Client"],"each alias CDN request excludes OAuth and client marker");
+    }
+    NSArray *bad=[NSArray arrayWithObjects:@"http://music-lyrics.s3.mds.yandex.net/PRIVATE-PATH?sig=PRIVATE-SIGNATURE",@"https://music-lyrics.s3.mds.yandex.net.evil.test/PRIVATE-PATH?sig=PRIVATE-SIGNATURE",@"https://evilmds.yandex.net/PRIVATE-PATH?sig=PRIVATE-SIGNATURE",@"https://user:PRIVATE-PASSWORD@storage.mds.yandex.net/PRIVATE-PATH?sig=PRIVATE-SIGNATURE",@"https://storage.mds.yandex.net/PRIVATE-PATH?sig=PRIVATE-SIGNATURE#PRIVATE-FRAGMENT",@"https://storage.mds.yandex.net:444/PRIVATE-PATH?sig=PRIVATE-SIGNATURE",@"https://localhost/PRIVATE-PATH?sig=PRIVATE-SIGNATURE",@"https://127.0.0.1/PRIVATE-PATH?sig=PRIVATE-SIGNATURE",@"https://api.music.yandex.net/PRIVATE-PATH?sig=PRIVATE-SIGNATURE",@"https://oauth.yandex.ru/PRIVATE-PATH?sig=PRIVATE-SIGNATURE",@"https://avatars.yandex.net/PRIVATE-PATH?sig=PRIVATE-SIGNATURE",@"https://storage.mds.yandex.net./PRIVATE-PATH?sig=PRIVATE-SIGNATURE",@"https://storage..mds.yandex.net/PRIVATE-PATH?sig=PRIVATE-SIGNATURE",nil];
+    for(NSString *address in bad) {
+        NSError *error=nil;CHECK(![LMContentParser lyricsResourceURLForString:address error:&error] && error.code==1,"unsafe or non-resource lyrics address is rejected");
+        CHECK([error.userInfo objectForKey:@"urlRejectionReason"] && [error.userInfo objectForKey:@"scheme"] && [error.userInfo objectForKey:@"host"] && [error.userInfo objectForKey:@"port"],"rejected address exposes bounded scheme host port and reason only");
+        CHECK([[error.userInfo description] rangeOfString:@"PRIVATE"].location==NSNotFound && [error.localizedDescription rangeOfString:@"https://"].location==NSNotFound,"URL errors never retain path query credentials fragment or full URL");
+        Reset();LyricsMetadata(address);__block BOOL rejected=NO;[[LMContentClient sharedClient] lyricsForTrackID:@"123" completion:^(id r,NSError *e){rejected=!r && e.code==1;}];
+        CHECK(rejected && requests.count==1,"actual client rejects unsafe metadata resource before network request");
+    }
+    NSError *error=nil;CHECK([LMContentParser lyricsResourceURLForString:@"https://storage.mds.yandex.net:443/a?sig=fixture" error:&error]!=nil,"explicit default TLS port remains accepted");
+    CHECK(![LMContentParser lyricsResourceURLForString:(id)[NSNull null] error:&error] && [[error.userInfo description] rangeOfString:@"null"].location==NSNotFound,"non-string URL rejects with safe structural diagnostics");
+}
 int main(void) {
     NSAutoreleasePool *pool = [NSAutoreleasePool new]; requests=[NSMutableArray new];fixtures=[NSMutableArray new];pending=[NSMutableArray new];
-    TestMetadataFormat();TestLRC();TestCovers();TestLyricsRequests();TestLyricsErrorClassification();TestSessionCache();TestLyricsProtocolEvidence();TestLyricsClockDiagnostic();
+    TestMetadataFormat();TestLRC();TestCovers();TestLyricsRequests();TestLyricsErrorClassification();TestSessionCache();TestLyricsProtocolEvidence();TestLyricsClockDiagnostic();TestLyricsResourcePolicy();
     printf("Content contract checks: %u, failures: %u\n",checks,failures);
     [requests release];[fixtures release];[pending release];[pool drain];return failures?1:0;
 }

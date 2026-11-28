@@ -91,3 +91,25 @@ SHA256 is
 `427c064216761a1e72a8b30f0d954d08cb6e4435a82091fb865afd20c8497285`.
 This result is an authorization boundary, not evidence of successful lyrics
 retrieval or of the cause of an authenticated phone's403.
+
+A later user-approved authenticated live check identified the actual current
+resource host as `music-lyric.s3-private.mds.yandex.net` (singular `lyric`). The
+previous plural exact-host pin was therefore wrong for that real response.
+The replacement reuses existing trusted Yandex media families, excluding API
+and OAuth endpoints, and keeps TLS verification and CDN header isolation.
+Representative MDS aliases and the exact observed singular hostname are covered
+by local TLS fixtures. No speculative YandexCloud suffix was added; no signed
+URL or user token is recorded in this documentation.
+
+Authenticated checks returned nonempty LRC with 59 characters/two timed lines.
+That establishes the request/host/parser chain, not full lyrics quality; the
+small response could be a service placeholder. The user then logged out of all
+sessions, and no further external diagnostics were performed by this agent.
+See `live-tests/README.md` for the opt-in account test framework and limits.
+
+Final host-compatibility regression receipt after the observed singular-host
+case was added: **257 checks,0 failures,30 local TLS cases**. The exact observed
+singular hostname and two representative existing MDS aliases are exercised
+through production metadata parsing, hostname verification and CDN header
+isolation. This run used synthetic fixture credentials only; no external
+requests were made after the user's logout.

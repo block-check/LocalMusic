@@ -1,6 +1,7 @@
 #import "LMContentClient.h"
 #import "LMCredentials.h"
 #import "LMHTTPTransport.h"
+#import "LMTransportRules.h"
 #import <CommonCrypto/CommonHMAC.h>
 #include <string.h>
 #include <strings.h>
@@ -182,6 +183,36 @@ static BOOL LMTimestamp(NSString *tag, double *result) {
             i + 1 < sizeof(digest) ? alphabet[(v >> 6) & 63] : '=', i + 2 < sizeof(digest) ? alphabet[v & 63] : '='];
     }
     return encoded;
+}
++ (NSURL *)lyricsResourceURLForString:(NSString *)address error:(NSError **)error {
+    if(error)*error=nil;
+    BOOL text=[address isKindOfClass:[NSString class]];
+    NSURL *url=text && address.length<=16384 ? [NSURL URLWithString:address] : nil;
+    NSString *scheme=[[url scheme] lowercaseString],*host=[[url host] lowercaseString];
+    NSString *reason=nil;
+    if(!text || !address.length || address.length>16384)reason=@"invalid-length";
+    else if(!url || !host.length)reason=@"malformed-address";
+    else if(![scheme isEqual:@"https"])reason=@"HTTPS-required";
+    else if([url user] || [url password])reason=@"userinfo-rejected";
+    else if([url fragment])reason=@"fragment-rejected";
+    else if([url port] && [[url port] integerValue]!=443)reason=@"port-rejected";
+    else if(LMTransportAPIHostAllowed([host UTF8String]) || [host isEqual:@"api.music.yandex.ru"] || [host isEqual:@"oauth.yandex.ru"] || [host isEqual:@"oauth.yandex.com"] || [host isEqual:@"oauth.yandex.net"])reason=@"API-or-OAuth-host";
+    else if(!LMTransportMediaHostAllowed([host UTF8String]))reason=@"untrusted-host";
+    else if([address rangeOfCharacterFromSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].location!=NSNotFound)reason=@"whitespace-rejected";
+    if(!reason)return url;
+    /* Only ASCII DNS syntax may be shown. Paths, userinfo, fragments and signed
+     * query parameters never enter this error or its userInfo. */
+    NSString *visibleHost=host.length && host.length<=253?host:@"missing-or-invalid";
+    for(NSUInteger i=0;i<visibleHost.length;i++){unichar c=[visibleHost characterAtIndex:i];if(!((c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='-'||c=='.')){visibleHost=@"invalid";break;}}
+    NSString *visibleScheme=scheme.length && scheme.length<=16?scheme:@"missing-or-invalid";
+    for(NSUInteger i=0;i<visibleScheme.length;i++){unichar c=[visibleScheme characterAtIndex:i];if(!((c>='a'&&c<='z')||c=='-')){visibleScheme=@"invalid";break;}}
+    NSString *port=[url port]?[[url port] stringValue]:@"default";
+    if(port.length>5)port=@"invalid";
+    if(error) {
+        NSString *description=[NSString stringWithFormat:@"Lyrics download address rejected: %@ (scheme %@, host %@, port %@).",reason,visibleScheme,visibleHost,port];
+        *error=[NSError errorWithDomain:@"LocalMusic.Content" code:1 userInfo:[NSDictionary dictionaryWithObjectsAndKeys:description,NSLocalizedDescriptionKey,reason,@"urlRejectionReason",visibleScheme,@"scheme",visibleHost,@"host",port,@"port",nil]];
+    }
+    return nil;
 }
 + (NSURL *)coverURLForURI:(NSString *)uri error:(NSError **)error {
     if (![uri isKindOfClass:[NSString class]] || ![uri length] || [uri length] > 4096 ||
@@ -386,8 +417,9 @@ static BOOL LMTimestamp(NSString *tag, double *result) {
             if ([format isEqual:@"LRC"]) [self fetchLyricsForTrackID:trackID format:@"TEXT" account:account completion:completion];
             else if (completion) completion(nil, LMContentError(404, @"No lyrics are available for this track.")); return;
         }
-        NSURL *url = [NSURL URLWithString:download];
-        if ([download length] > 16384 || !LMExactHTTPS(url, @"music-lyrics.s3-private.mds.yandex.net")) { if (completion) completion(nil, LMLyricsFailureContext(LMContentError(1, @"An unknown lyrics server was rejected."),@"metadata",format,response)); return; }
+        NSError *urlError=nil;
+        NSURL *url = [LMContentParser lyricsResourceURLForString:download error:&urlError];
+        if (!url) { if (completion) completion(nil, LMLyricsFailureContext(urlError,@"metadata",format,response)); return; }
         [LMHTTPTransport sendRequest:[NSURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:30] completion:^(NSData *body, NSHTTPURLResponse *downloadResponse, NSError *downloadError) {
             if (!LMContentSameAccount(account)) { if (completion) completion(nil, LMContentAccountChanged()); return; }
             downloadError = LMLyricsRequestError(downloadResponse, downloadError, YES);

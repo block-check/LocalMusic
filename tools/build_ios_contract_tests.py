@@ -19,7 +19,7 @@ BIN = ROOT / 'toolchain/linux/iphone/bin'
 SUITES = {
     'search': ('Search', ['App/LMSearchJSON.m', 'App/LMSearchResults.m', 'tests/host/SearchJSONContractTests.m']),
     'api': ('API', ['App/LMAPIClient.m', 'App/LMSearchJSON.m', 'App/LMSearchResults.m', 'App/LMDiagnosticReport.m', 'App/LMTransportRules.c', 'tests/host/APIContractTests.m']),
-    'content': ('Content', ['App/LMContentClient.m', 'tests/host/ContentContractTests.m']),
+    'content': ('Content', ['App/LMContentClient.m', 'App/LMTransportRules.c', 'tests/host/ContentContractTests.m']),
     'catalog': ('Catalog', ['App/LMAPIClient.m', 'App/LMSearchJSON.m', 'App/LMSearchResults.m', 'App/LMDiagnosticReport.m', 'App/LMCatalogClient.m', 'App/LMTransportRules.c',
                              'tests/host/CatalogContractTests.m']),
     'session': ('Session', ['App/LMPlaybackSession.m', 'App/LMPlaybackQueue.m', 'tests/host/SessionContractTests.m']),

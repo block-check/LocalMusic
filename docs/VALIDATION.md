@@ -269,3 +269,23 @@ Previous переходит назад через обе границы. Рез�
 при уходе из Search context; keyboard gestures не менялись. Эти UI actions
 компилировались и проверялись по коду, физическая проверка ещё нужна.
 Описание: `WAVE_QUEUE.md`. Итоговые квитанции — в `build/releases/`.
+# Release 0.2.8
+
+IPA `build/releases/LocalMusic-0.2.8.ipa`, 775040 bytes, SHA256
+`b3159fd5394a097334d30436e89b767822830122cace4bfa44dd8a59b44403a8`.
+ARMv7/iOS6 package metadata and SHA1/SHA256 CodeDirectory page hashes verified;
+all App/resource source hashes match its immutable manifest. The packaged binary
+contains the explicit music-only scope and no payments/messaging scope strings.
+
+Full local suite passed (`build/release-0.2.8-tests.log`): Python81,
+Parser151/API221/Credentials30/OAuth134/Diagnostics105/Content223/Catalog47,
+Queue6446/Session76/Download44/Audio24/Library49/Proxy172/TLS102,
+connectedSearch198 (22 cases), connectedLyrics257 (30 cases).
+Changed OAuth source analyzed clean in41.17s. Changed Content source exceeded
+its first60s analyzer budget; a180s-budget rerun completed clean in99.81s.
+SDK compilation and static/host tests do not establish iPhone runtime behavior.
+
+Before the user logged out, a read-only music-only token and actual production
+TLS/AppCA successfully reached the singular `music-lyric.s3-private.mds.yandex.net`
+resource. Its parsed59-character/two-line LRC may be a placeholder; complete
+song lyrics are not declared verified. No account mutation was performed.

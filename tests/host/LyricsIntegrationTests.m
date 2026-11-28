@@ -17,7 +17,7 @@ static NSOperation *ObserveLyricsSend(id self,SEL selector,NSURLRequest *request
 static NSString *LyricsToken=@"lyrics-local-fixture-A";
 static NSString *LyricsCredential(id self,SEL selector){(void)self;(void)selector;return LyricsToken;}
 int __wrap_getaddrinfo(const char *node,const char *service,const struct addrinfo *hints,struct addrinfo **result){
-    if(!node||!service||strcmp(service,"443")||(strcmp(node,"api.music.yandex.net")&&strcmp(node,"music-lyrics.s3-private.mds.yandex.net")))return EAI_NONAME;
+    if(!node||!service||strcmp(service,"443")||(strcmp(node,"api.music.yandex.net")&&strcmp(node,"music-lyrics.s3-private.mds.yandex.net")&&strcmp(node,"music-lyric.s3-private.mds.yandex.net")&&strcmp(node,"music-lyrics.s3.mds.yandex.net")&&strcmp(node,"storage.mds.yandex.net")))return EAI_NONAME;
     return __real_getaddrinfo("127.0.0.1",getenv("LMTEST_PORT"),hints,result);
 }
 @interface LMLyricsCall : NSObject { @public BOOL done;NSUInteger callbacks;NSDictionary *value;NSError *failure; }

@@ -63,7 +63,7 @@ class Fixture:
                     stamp=params.get('timeStamp',[''])[0];sign=params.get('sign',[''])[0]
                     expected=base64.b64encode(hmac.new(b'p93jhgh689SBReK6ghtw62',('123'+stamp).encode(),hashlib.sha256).digest()).decode()
                     signature_ok=stamp.isdigit() and abs(int(stamp)-time.time())<120 and hmac.compare_digest(sign,expected)
-                self.requests.append({'metadata':metadata,'format':kind,'signatureOK':signature_ok,'authorization':headers.get(b'authorization',b'').decode(),'clientHeader':headers.get(b'x-yandex-music-client',b'').decode(),'accept':headers.get(b'accept',b'').decode()})
+                self.requests.append({'metadata':metadata,'format':kind,'signatureOK':signature_ok,'authorization':headers.get(b'authorization',b'').decode(),'clientHeader':headers.get(b'x-yandex-music-client',b'').decode(),'accept':headers.get(b'accept',b'').decode(),'host':headers.get(b'host',b'').decode()})
                 if (scenario in ['account-switch-metadata','cancel-metadata'] and metadata) or (scenario in ['account-switch-download','purge-inflight','cancel-download'] and not metadata):
                     (self.directory/'ready').write_text('ready');deadline=time.monotonic()+6
                     while not (self.directory/'changed').exists() and time.monotonic()<deadline:time.sleep(.005)
@@ -71,6 +71,9 @@ class Fixture:
                 status=200;mime=b'application/json' if metadata else b'text/plain; charset=utf-8';extra=b''
                 if metadata:
                     body=json.dumps({'result':{'downloadUrl':'https://music-lyrics.s3-private.mds.yandex.net/payload/'+kind}}).encode()
+                    if scenario in ['alias-mds', 'alias-storage', 'observed-singular']:
+                        host={'alias-mds':'music-lyrics.s3.mds.yandex.net','alias-storage':'storage.mds.yandex.net','observed-singular':'music-lyric.s3-private.mds.yandex.net'}[scenario]
+                        body=json.dumps({'result':{'downloadUrl':'https://'+host+'/payload/'+kind+'?fixture_signed=not-account-data'}}).encode()
                     if scenario in ['metadata403','error-not-cached']:status=403;body=b'{"error":{"name":"forbidden"}}'
                     elif scenario=='metadata401':status=401;body=b'{"error":{"name":"unauthorized"}}'
                     elif scenario=='fallback404' and kind=='LRC':status=404;body=b'{}'
@@ -102,7 +105,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='localmusic-lyrics-') as name:
         directory=Path(name);transport.certificates(directory);fixture=Fixture(directory)
         env.update(LMTEST_CA=str(directory/'ca.pem'),LMTEST_PORT=str(fixture.port),LMTEST_DOCUMENTS=str(directory),LMLYRICS_READY=str(directory/'ready'),LMLYRICS_CHANGED=str(directory/'changed'))
-        cases=[('success',0,'LRC',2),('bom',0,'LRC',2),('cache-hit',0,'LRC',2),('cache-account-change',0,'LRC',4),('purge-inflight',0,'LRC',4),('fallback404',0,'TEXT',3),('download404',0,'TEXT',4),('metadata403',403,'',1),('metadata401',401,'',1),('error-not-cached',403,'',2),('download403',403,'',2),('both-missing',404,'',2),('metadata-html',4,'',1),('metadata-malformed',None,'',1),('hostile-url',1,'',1),('metadata-redirect',302,'',1),('download-redirect',302,'',2),('download-html',4,'',2),('download-json',4,'',2),('download-oversized',4,'',2),('account-switch-metadata',401,'',1),('account-switch-download',401,'',2),('cancel-metadata',-999,'',3),('cancel-download',-999,'',4),('hint-text',0,'TEXT',2),('hint-both',0,'LRC',2),('hint-format-switch',0,'TEXT',4)]
+        cases=[('success',0,'LRC',2),('bom',0,'LRC',2),('cache-hit',0,'LRC',2),('cache-account-change',0,'LRC',4),('purge-inflight',0,'LRC',4),('fallback404',0,'TEXT',3),('download404',0,'TEXT',4),('metadata403',403,'',1),('metadata401',401,'',1),('error-not-cached',403,'',2),('download403',403,'',2),('both-missing',404,'',2),('metadata-html',4,'',1),('metadata-malformed',None,'',1),('hostile-url',1,'',1),('metadata-redirect',302,'',1),('download-redirect',302,'',2),('download-html',4,'',2),('download-json',4,'',2),('download-oversized',4,'',2),('account-switch-metadata',401,'',1),('account-switch-download',401,'',2),('cancel-metadata',-999,'',3),('cancel-download',-999,'',4),('hint-text',0,'TEXT',2),('hint-both',0,'LRC',2),('hint-format-switch',0,'TEXT',4),('alias-mds',0,'LRC',2),('alias-storage',0,'LRC',2),('observed-singular',0,'LRC',2)]
         try:
             for scenario,code,kind,count in cases:
                 fixture.scenario=scenario;fixture.requests=[];fixture.errors=[]
@@ -118,6 +121,7 @@ def main():
                 if not code and code is not None:
                     check(report['format']==kind and report['expectedFixtureText'],'real LRC/TEXT parser result')
                     if kind=='LRC':check(report['lines']==2 and report['firstTime']==1.25,'timed lines and position parsed')
+                if scenario in ['alias-mds','alias-storage','observed-singular']:check(fixture.requests[-1]['host']=={'alias-mds':'music-lyrics.s3.mds.yandex.net','alias-storage':'storage.mds.yandex.net','observed-singular':'music-lyric.s3-private.mds.yandex.net'}[scenario],'API-selected existing trusted MDS alias receives actual verified TLS resource GET')
                 if scenario=='hint-format-switch':check(report['secondNetworkCallbacks']==2 and report['secondFormat']=='LRC','TEXT preference cache does not suppress a later explicit legacy LRC request')
                 if scenario=='hint-text':check(fixture.requests[0]['format']=='TEXT','valid text-only track metadata starts directly with TEXT')
                 if scenario=='hint-both':check(fixture.requests[0]['format']=='LRC','available sync metadata preserves initial LRC')

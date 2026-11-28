@@ -58,7 +58,7 @@ def certificates(directory):
                 '-addext', 'basicConstraints=critical,CA:TRUE', '-addext', 'keyUsage=critical,keyCertSign,cRLSign')
     openssl('req', '-new', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'server.key',
             '-out', 'server.csr', '-subj', '/CN=api.music.yandex.net')
-    (directory / 'extensions').write_text('subjectAltName=DNS:api.music.yandex.net,DNS:oauth.yandex.ru,DNS:fixture.storage.yandex.net,DNS:avatars.yandex.net,DNS:music-lyrics.s3-private.mds.yandex.net\n'
+    (directory / 'extensions').write_text('subjectAltName=DNS:api.music.yandex.net,DNS:oauth.yandex.ru,DNS:fixture.storage.yandex.net,DNS:avatars.yandex.net,DNS:music-lyrics.s3-private.mds.yandex.net,DNS:music-lyric.s3-private.mds.yandex.net,DNS:music-lyrics.s3.mds.yandex.net,DNS:storage.mds.yandex.net\n'
                                         'basicConstraints=critical,CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\n'
                                         'extendedKeyUsage=serverAuth\n')
     openssl('x509', '-req', '-in', 'server.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key', '-CAcreateserial',

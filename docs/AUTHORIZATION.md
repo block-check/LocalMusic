@@ -1,10 +1,36 @@
 # Authorization: verified behavior and implementation choices
 
-Research date: 2026-11-27. No user login or authenticated Music request was performed for this research. No application secret value is reproduced here.
+Initial research date: 2026-11-27; scope review updated 2026-11-28. No application secret value is reproduced here.
+
+## Explicit music-only access (0.2.8)
+
+The compatibility profile registers many unrelated rights, including payments,
+messaging, Disk and account changes. Earlier versions omitted `scope`, which
+requests all registered rights. The app now explicitly sends only
+`music:content music:read music:write` in its device-code request. The write right
+supports liking/unliking tracks. No optional rights are requested. The read-only
+live-test client requests just `music:content music:read`. This subset behavior
+is documented in the [official device-flow reference](https://www.yandex.ru/dev/id/doc/ru/codes/screen-code-oauth).
+
+When a token response includes its optional `scope` field, the app requires
+exactly its requested set before saving anything to Keychain; extra, missing or
+malformed authority is rejected without replacing a previous credential.
+134 host state-machine checks pass, including the actual form scope and returned
+payments/messaging/mobile scopes. Existing credentials are not narrowed by an
+app update. Signing out/in obtains a fresh scoped token; local sign-out does
+not itself revoke a token at the provider. Manual token import retains the
+authority of the supplied token and cannot narrow it.
+
+The user approved a music-only test token on 2026-11-28. Actual read-only search,
+account, catalog, artwork and bounded streaming requests succeeded through the
+production transport and exact bundled CA. Lyrics reached the actual CDN, but
+the short parsed response does not prove complete lyrics. See
+`../live-tests/README.md`. The user then logged out of all sessions; no new login
+was started. No token is committed or included in the IPA.
 
 ## Current application
 
-The application now implements direct Yandex device-code authorization using an explicitly public Android compatibility profile, with manual token entry retained as a fallback. The browser confirmation happens on Yandex; access tokens and expiration metadata go only to Keychain. Refresh tokens are not retained and automatic refresh is not implemented: repeat authorization after expiration. No real account has completed this new flow during development, so fixtures do not establish Music permissions or subscription access. A fallback token should be entered only in the application, never posted in a chat, issue, screenshot or test report.
+The application implements direct Yandex device-code authorization using an explicitly public Android compatibility profile, with manual token entry retained as a fallback. The browser confirmation happens on Yandex; access tokens and expiration metadata go only to Keychain. Refresh tokens are not retained and automatic refresh is not implemented: repeat authorization after expiration. The user confirmed successful phone login in 0.2.1; the narrowed phone flow in 0.2.8 still needs device confirmation. A fallback token should be entered only in the application, never posted in a chat, issue, screenshot or test report.
 
 ## Browser login and device codes
 

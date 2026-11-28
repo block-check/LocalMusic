@@ -6,6 +6,9 @@
  * Plain text is preserved; an LRC without timed lines becomes TEXT. */
 + (NSString *)preferredLyricsFormatForTrack:(NSDictionary *)track;
 + (NSDictionary *)parseLyrics:(NSString *)text format:(NSString *)format error:(NSError **)error;
+/* Signed URL from authenticated lyrics metadata: existing trusted media-host
+ * policy, HTTPS/443, no userinfo/fragment, and no API/OAuth destination. */
++ (NSURL *)lyricsResourceURLForString:(NSString *)address error:(NSError **)error;
 + (NSURL *)coverURLForURI:(NSString *)uri error:(NSError **)error;
 + (NSString *)lyricsSignatureForTrackID:(NSString *)trackID timestamp:(unsigned long long)timestamp;
 @end

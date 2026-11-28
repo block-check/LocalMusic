@@ -5,3 +5,8 @@ audit/
 __pycache__/
 *.pyc
 toolchain/
+
+# Local live-test credentials. Never commit tokens.
+.env
+.env.*
+!.env.example
