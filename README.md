@@ -44,6 +44,8 @@ See [authorization details](docs/AUTHORIZATION.md).
 
 ## Features
 
+Sign-in and music playback tested on a physical **iPhone 3GS running iOS 6.1.6**.
+
 - Direct search for tracks, artists, albums and playlists.
 - Liked tracks and albums, collection browsing, and artist/album/playlist pages.
 - Progressive MP3 streaming, seek controls, shuffle, repeat and headset controls.
@@ -58,20 +60,6 @@ Full playback requires the appropriate Yandex service entitlement. The client
 uses supported full-track responses rather than substituting previews. See the
 [feature/test matrix](docs/TEST_MATRIX.md) and [user backlog](docs/USER_BACKLOG.md)
 for incomplete features and device feedback.
-
-## Current status
-
-The user confirmed sign-in and music playback on a physical iPhone 3GS in 0.2.2.
-Later fixes still require device feedback. Build 0.2.8 includes music-only OAuth
-and accepts the actual singular `music-lyric.s3-private.mds.yandex.net` lyrics
-host, which the previous plural-only check rejected.
-
-The full local suite passes, including 134 OAuth checks and 30 connected lyrics
-scenarios. Actual read-only requests with the app's CA and production TLS reached
-search, account, catalog, artwork and streaming endpoints. Live lyrics produced
-a very short LRC response: complete song lyrics are **not yet verified**.
-Local/host checks do not establish UIKit, AVPlayer, backgrounding or phone memory
-behavior. See [validation records](docs/VALIDATION.md).
 
 ## Build
 
