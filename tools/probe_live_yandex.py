@@ -20,13 +20,14 @@ def digest(path): return hashlib.sha256(path.read_bytes()).hexdigest()
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--build-only', action='store_true')
+    parser.add_argument('--lyrics', action='store_true', help='Native production signature; public lyrics metadata probes, no OAuth')
     args = parser.parse_args()
     sys.path.insert(0, str(ROOT / 'tools'))
     spec = importlib.util.spec_from_file_location('live_host_mbedtls', ROOT / 'tools/build_host_mbedtls.py')
     builder = importlib.util.module_from_spec(spec); spec.loader.exec_module(builder)
     library = builder.build()
     ca = ROOT / 'App/cacert.pem'
-    paths = [ROOT / 'App/LMHTTPTransport.m', ROOT / 'App/LMTransportRules.c', ROOT / 'App/LMHTTPTransport.h', ROOT / 'App/LMTransportRules.h', ROOT / 'App/mbedtls_user_config.h', ca, ROOT / 'tests/host/LiveTransportProbe.m', Path(__file__).resolve()]
+    paths = [ROOT / 'App/LMHTTPTransport.m', ROOT / 'App/LMTransportRules.c', ROOT / 'App/LMContentClient.m', ROOT / 'App/LMContentClient.h', ROOT / 'App/LMHTTPTransport.h', ROOT / 'App/LMTransportRules.h', ROOT / 'App/mbedtls_user_config.h', ca, ROOT / 'tests/host/LiveTransportProbe.m', Path(__file__).resolve()]
     provenance = {str(path.relative_to(ROOT)): digest(path) for path in paths}
     output = ROOT / 'build/host/LiveTransportProbe'; output.parent.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ); env['LD_LIBRARY_PATH'] = ':'.join([str(HOST / 'usr/lib/x86_64-linux-gnu'), str(HOST / 'usr/lib')])
@@ -34,12 +35,12 @@ def main():
     # certificate or API class override; only the bundle resource location moves.
     command = [str(BIN / 'clang'), '-target', 'x86_64-linux-gnu', '-g', '-fobjc-runtime=gcc', '-fblocks', '-fconstant-string-class=NSConstantString', '-fobjc-exceptions', '-fexceptions', '-pthread', *builder.config_flags(), '-DLM_APP_CA_PATH="' + str(ca) + '"', '--gcc-toolchain=' + str(HOST / 'usr'), '-fuse-ld=' + str(HOST / 'usr/bin/x86_64-linux-gnu-ld.bfd')]
     command += ['-I' + str(path) for path in [ROOT / 'tests/host/include', HOST / 'include', HOST / 'usr/include', HOST / 'usr/include/GNUstep', HOST / 'usr/lib/gcc/x86_64-linux-gnu/13/include', ROOT / 'App', ROOT / 'toolchain/mbedtls-3.6.8/include']]
-    command += ['-L' + str(HOST / 'usr/lib'), '-L' + str(HOST / 'usr/lib/x86_64-linux-gnu'), str(ROOT / 'App/LMHTTPTransport.m'), str(ROOT / 'App/LMTransportRules.c'), str(ROOT / 'tests/host/LiveTransportProbe.m'), str(library), '-lBlocksRuntime', '-lgnustep-base', '-lobjc', '-o', str(output)]
+    command += ['-L' + str(HOST / 'usr/lib'), '-L' + str(HOST / 'usr/lib/x86_64-linux-gnu'), str(ROOT / 'App/LMHTTPTransport.m'), str(ROOT / 'App/LMTransportRules.c'), str(ROOT / 'App/LMContentClient.m'), str(ROOT / 'tests/host/LiveTransportProbe.m'), str(library), '-lBlocksRuntime', '-lgnustep-base', '-lobjc', '-l:libcrypto.so.3', '-o', str(output)]
     subprocess.run(command, env=env, check=True)
     if any(digest(ROOT / path) != value for path, value in provenance.items()): raise RuntimeError('Source/CA changed during build')
     if args.build_only:
         print(json.dumps({'built': str(output), 'ca_sha256': digest(ca)})); return
-    directory = ROOT / 'build/live-search'; directory.mkdir(parents=True, exist_ok=True)
+    directory = ROOT / ('build/live-lyrics' if args.lyrics else 'build/live-search'); directory.mkdir(parents=True, exist_ok=True)
     report = {'scope': 'LIVE_UNAUTHENTICATED_HOST_VM_REAL_DNS_TLS_APP_CA_NO_UIKIT', 'started_utc': datetime.now(timezone.utc).isoformat(), 'source_sha256': provenance, 'executable_sha256': digest(output), 'host_tls_library_sha256': digest(library), 'ca_sha256': digest(ca), 'authenticated': False, 'probes': []}
     manifest = library.parent / 'build-manifest.json'
     if manifest.is_file():
@@ -53,6 +54,14 @@ def main():
                     report['ipa_ca_sha256'] = hashlib.sha256(package.read(entries[0])).hexdigest(); report['ca_matches_current_ipa'] = report['ipa_ca_sha256'] == report['ca_sha256']; report['ipa_sha256'] = digest(ipa)
         except (OSError, zipfile.BadZipFile): report['current_ipa_not_ready'] = True
     targets = [('search', 'https://api.music.yandex.net/search?text=lil%20peep&type=track&page=0&playlist-in-best=true'), ('account', 'https://api.music.yandex.net/account/status')]
+    if args.lyrics:
+        capture = json.loads((ROOT / 'build/live-search/public-search-response.bin').read_text())
+        tracks = capture.get('result', {}).get('tracks', {}).get('results', [])
+        identifiers = [str(track['id']) for track in tracks if isinstance(track, dict) and (track.get('lyricsInfo', {}).get('hasAvailableSyncLyrics') or track.get('lyricsInfo', {}).get('hasAvailableTextLyrics'))]
+        preferred = ['97332925', '48299832', '51942803']
+        identifiers = ([identifier for identifier in preferred if identifier in identifiers] + [identifier for identifier in identifiers if identifier not in preferred])[:2]
+        targets = [(identifier + '-' + kind, 'lyrics:' + kind + ':' + identifier) for identifier in identifiers for kind in ['LRC', 'TEXT']]
+        targets += [(identifier + '-' + kind + '-client', 'lyrics-client:' + kind + ':' + identifier) for identifier in identifiers for kind in ['LRC', 'TEXT']]
     destination = directory / 'public-search-response.bin'
     if destination.exists(): destination.unlink()
     for name, url in targets:

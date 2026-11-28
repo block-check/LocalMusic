@@ -178,7 +178,7 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
     _status.text = @"Loading lyrics…";
     id rawID = [_track objectForKey:@"id"];
     NSString *trackID = [rawID isKindOfClass:[NSString class]] ? rawID : ([rawID isKindOfClass:[NSNumber class]] ? [rawID stringValue] : nil);
-    if ([trackID length]) [[LMContentClient sharedClient] lyricsForTrackID:trackID completion:^(id result, NSError *error) {
+    if ([trackID length]) [[LMContentClient sharedClient] lyricsForTrack:_track completion:^(id result, NSError *error) {
         if (generation != _generation) return;
         if (error) { _status.text = [error localizedDescription]; return; }
         id lines = [result isKindOfClass:[NSDictionary class]] ? [result objectForKey:@"lines"] : nil;

@@ -17,12 +17,20 @@ typedef NS_ENUM(NSInteger, LMRepeatMode) {
     LMRepeatMode _repeatMode;
 }
 @property(nonatomic, readonly) NSInteger currentIndex;
+@property(nonatomic, readonly, getter=isAtEnd) BOOL atEnd;
 @property(nonatomic, assign, getter=isShuffled) BOOL shuffled;
 @property(nonatomic, assign) LMRepeatMode repeatMode;
 - (id)initWithTracks:(NSArray *)tracks startIndex:(NSInteger)index;
 /* Versioned, validated permutation preserves shuffle history and repeat mode. */
 - (NSDictionary *)sessionState;
 - (id)initWithTracks:(NSArray *)tracks sessionState:(NSDictionary *)state;
+/* Appends traversal positions without moving the cursor or changing options.
+ * Shuffle, when enabled, affects only the newly appended tail. */
+- (BOOL)appendTracks:(NSArray *)tracks;
+/* Wave boundary overlap is removed by canonical numeric track ID. All existing
+ * history remains; malformed/missing IDs and within-batch duplicates are skipped. */
++ (NSString *)canonicalTrackID:(id)track;
++ (NSArray *)tracksFromBatch:(id)batch excludingTracks:(NSArray *)existing;
 - (BOOL)selectIndex:(NSInteger)index;
 - (NSInteger)nextIndexAutomatically:(BOOL)automatic;
 - (NSInteger)previousIndex;

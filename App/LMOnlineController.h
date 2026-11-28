@@ -28,7 +28,8 @@
     LMStreamProxy *_proxy;
     UISegmentedControl *_scope;
     NSString *_resultKind;
-    BOOL _waveMode;
+    BOOL _waveMode, _waveLoading, _showingWaveResults;
+    NSUInteger _waveRequestSerial;
     NSArray *_likedIDs;
     NSUInteger _likedCursor;
     BOOL _loadingLikedPage;

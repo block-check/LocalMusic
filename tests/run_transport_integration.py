@@ -58,7 +58,7 @@ def certificates(directory):
                 '-addext', 'basicConstraints=critical,CA:TRUE', '-addext', 'keyUsage=critical,keyCertSign,cRLSign')
     openssl('req', '-new', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'server.key',
             '-out', 'server.csr', '-subj', '/CN=api.music.yandex.net')
-    (directory / 'extensions').write_text('subjectAltName=DNS:api.music.yandex.net,DNS:oauth.yandex.ru,DNS:fixture.storage.yandex.net,DNS:avatars.yandex.net\n'
+    (directory / 'extensions').write_text('subjectAltName=DNS:api.music.yandex.net,DNS:oauth.yandex.ru,DNS:fixture.storage.yandex.net,DNS:avatars.yandex.net,DNS:music-lyrics.s3-private.mds.yandex.net\n'
                                         'basicConstraints=critical,CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\n'
                                         'extendedKeyUsage=serverAuth\n')
     openssl('x509', '-req', '-in', 'server.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key', '-CAcreateserial',
@@ -130,7 +130,14 @@ class Fixture:
                     '/bad-status': b'HTTP/2 200 OK\r\nContent-Length: 0\r\n\r\n',
                     '/bad-header': b'HTTP/1.1 200 OK\r\nBad Name: value\r\nContent-Length: 0\r\n\r\n',
                 }
-                if path == '/search?fixture=oversized-length':
+                if path == '/tracks/123/lyrics?fixture=error-json':
+                    body=b'{"error":{"name":"forbidden","message":"fixture-only"}}'
+                    secured.sendall(b'HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: '+str(len(body)).encode()+b'\r\n\r\n'+body)
+                elif path == '/tracks/123/lyrics?fixture=error-large':
+                    secured.sendall(b'HTTP/1.1 403 Forbidden\r\nContent-Length: 65537\r\n\r\n')
+                elif path == '/tracks/123/lyrics?fixture=redirect':
+                    secured.sendall(b'HTTP/1.1 302 Found\r\nLocation: https://fixture.storage.yandex.net/file\r\nContent-Length: 0\r\n\r\n')
+                elif path == '/search?fixture=oversized-length':
                     secured.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 1048577\r\n\r\n')
                 elif path == '/search?fixture=oversized-chunk':
                     secured.sendall(b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n100001\r\n')
@@ -202,6 +209,24 @@ def run():
                 if result.returncode:
                     raise RuntimeError('Harness failed: ' + result.stderr)
                 return json.loads(result.stdout)
+            client_header = {'X-Yandex-Music-Client': 'YandexMusicAndroid/24023621'}
+            for path in ['/tracks/123/lyrics', '/tracks/123/lyrics?format=LRC&timeStamp=1&sign=fixture']:
+                report = invoke(path, headers=client_header)
+                check(report['success'] and b'x-yandex-music-client: yandexmusicandroid/24023621\r\n' in fixture.requests[-1].lower(), ('exact API lyrics client header sent on real TLS wire', path))
+            for path, changes in [('/length', {}), ('/tracks/0/lyrics', {}), ('/tracks/01/lyrics', {}), ('/tracks/%31/lyrics', {}), ('/tracks/123/lyrics/extra', {}), ('/tracks/123/lyrics', {'headers': {'X-Yandex-Music-Client': 'wrong-client'}}), ('/tracks/123/lyrics', {'url': 'https://fixture.storage.yandex.net/tracks/123/lyrics'})]:
+                options = {'headers': client_header}; options.update(changes)
+                report = invoke(path, **options)
+                check(report['success'] and b'x-yandex-music-client:' not in fixture.requests[-1].lower(), ('lyrics client profile stripped outside exact allowed origin/path/value', path, changes))
+            report = invoke('/tracks/123/lyrics?fixture=error-json', **{'async': True})
+            check(not report['success'] and report['status'] == 403 and report['errorCode'] == 403 and 'forbidden' in report.get('body', ''), 'lyrics metadata retains <=64KiB error body while preserving HTTP failure')
+            report = invoke('/tracks/123/lyrics?fixture=error-large', **{'async': True})
+            check(not report['success'] and report['status'] == 403 and report['errorCode'] == 403 and report['bytes'] == 0, 'lyrics metadata oversized error body rejected before allocation')
+            before = len(fixture.requests)
+            report = invoke('/tracks/123/lyrics?fixture=redirect', headers=client_header, **{'async': True})
+            check(not report['success'] and report['status'] == 302 and len(fixture.requests) == before + 1, 'lyrics metadata redirect never followed')
+            headers = dict(client_header, **{'Content-Type': 'application/x-www-form-urlencoded'})
+            report = invoke('/device/code', url='https://oauth.yandex.ru/device/code', method='POST', body='client_id=fixture', headers=headers, **{'async': True})
+            check(report['success'] and b'x-yandex-music-client:' not in fixture.requests[-1].lower(), 'lyrics client profile never forwarded to OAuth')
             before_stress = len(fixture.requests)
             for cold_start in range(4):
                 report = invoke('/unused', concurrentTLSScenario=True)

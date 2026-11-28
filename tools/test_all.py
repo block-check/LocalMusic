@@ -23,7 +23,7 @@ def main():
             'tools/run_host_download_tests.py',
             'tools/run_host_audio_tests.py', 'tools/run_host_library_tests.py',
             'tools/run_host_proxy_tests.py', 'tests/run_transport_integration.py',
-            'tests/run_search_integration.py'))
+            'tests/run_search_integration.py', 'tests/run_lyrics_integration.py'))
     for command in commands:
         print('\nRunning:', ' '.join(command), flush=True)
         subprocess.run(command, cwd=ROOT, check=True)

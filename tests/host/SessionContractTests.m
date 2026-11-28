@@ -19,10 +19,28 @@ static NSArray *Tracks(NSUInteger count) {
     return tracks;
 }
 static void Write(NSString *path,id value) { [[NSPropertyListSerialization dataWithPropertyList:value format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL] writeToFile:path atomically:YES]; }
+static void AppendedWaveSession(NSString *directory) {
+    NSMutableArray *history=[NSMutableArray arrayWithArray:Tracks(5)];
+    LMPlaybackQueue *queue=[[[LMPlaybackQueue alloc] initWithTracks:history startIndex:2] autorelease];queue.shuffled=YES;queue.repeatMode=LMRepeatAll;
+    for(NSUInteger count=10;count<=15;count+=5){NSArray *fresh=[LMPlaybackQueue tracksFromBatch:Tracks(count) excludingTracks:history];CHECK(fresh.count==5 && [queue appendTracks:fresh],"Wave append builds three retained five-track batches");[history addObjectsFromArray:fresh];}
+    [queue nextIndexAutomatically:NO];NSDictionary *state=queue.sessionState;
+    CHECK([LMPlaybackSession saveTracks:history queue:queue time:9 origin:@"My Wave" wave:YES directory:directory error:NULL],"complete appended Wave session saves through production persistence");
+    NSDictionary *loaded=[LMPlaybackSession loadFromDirectory:directory error:NULL];
+    CHECK([[loaded objectForKey:@"tracks"] count]==15 && [[loaded objectForKey:@"queue"] isEqual:state] && [[loaded objectForKey:@"wave"] boolValue],"fifteen-track Wave metadata, permutation, cursor, repeat and origin roundtrip");
+    LMPlaybackQueue *restored=[[[LMPlaybackQueue alloc] initWithTracks:[loaded objectForKey:@"tracks"] sessionState:[loaded objectForKey:@"queue"]] autorelease];
+    for(int i=0;i<15;i++)CHECK([queue previousIndex]==[restored previousIndex],"restored previous traverses complete appended shuffle history identically");
+}
 int main(void) {
     NSAutoreleasePool *pool = [NSAutoreleasePool new]; char pattern[]="/tmp/localmusic-session-XXXXXX";char *folder=mkdtemp(pattern);CHECK(folder!=NULL,"temporary test directory created");
     NSString *directory=[NSString stringWithUTF8String:folder],*path=[directory stringByAppendingPathComponent:@"playback-session.plist"];
-    NSArray *tracks=Tracks(8);LMPlaybackQueue *queue=[[[LMPlaybackQueue alloc] initWithTracks:tracks startIndex:3] autorelease];queue.shuffled=YES;queue.repeatMode=LMRepeatAll;[queue nextIndexAutomatically:NO];[queue nextIndexAutomatically:NO];
+    NSMutableArray *hinted=[NSMutableArray arrayWithArray:Tracks(8)];
+    NSMutableDictionary *first=[NSMutableDictionary dictionaryWithDictionary:[hinted objectAtIndex:0]];
+    [first setObject:[NSDictionary dictionaryWithObjectsAndKeys:[NSNumber numberWithBool:NO],@"hasAvailableSyncLyrics",[NSNumber numberWithBool:YES],@"hasAvailableTextLyrics",@"PRIVATE-HINT",@"unknown",nil] forKey:@"lyricsInfo"];[hinted replaceObjectAtIndex:0 withObject:first];
+    NSMutableDictionary *second=[NSMutableDictionary dictionaryWithDictionary:[hinted objectAtIndex:1]];
+    [second setObject:[NSNull null] forKey:@"lyricsInfo"];[hinted replaceObjectAtIndex:1 withObject:second];
+    NSMutableDictionary *third=[NSMutableDictionary dictionaryWithDictionary:[hinted objectAtIndex:2]];
+    [third setObject:[NSDictionary dictionaryWithObjectsAndKeys:@"false",@"hasAvailableSyncLyrics",[NSNumber numberWithBool:YES],@"hasAvailableTextLyrics",nil] forKey:@"lyricsInfo"];[hinted replaceObjectAtIndex:2 withObject:third];
+    NSArray *tracks=hinted;LMPlaybackQueue *queue=[[[LMPlaybackQueue alloc] initWithTracks:tracks startIndex:3] autorelease];queue.shuffled=YES;queue.repeatMode=LMRepeatAll;[queue nextIndexAutomatically:NO];[queue nextIndexAutomatically:NO];
     NSDictionary *before=[queue sessionState];NSError *error=nil;
     CHECK([LMPlaybackSession saveTracks:tracks queue:queue time:123.75 origin:@"Liked tracks" wave:YES directory:directory error:&error] && !error,"session saves valid queue and metadata atomically");
     struct stat info;CHECK(!stat([path fileSystemRepresentation],&info) && (info.st_mode&0777)==0600,"saved file owner-readable only");
@@ -31,6 +49,12 @@ int main(void) {
     CHECK([[raw objectForKey:@"account"] isKindOfClass:[NSData class]] && [[raw objectForKey:@"account"] length]==32,"account discriminator contains only 32 digest bytes");
     NSString *description=[raw description];CHECK([description rangeOfString:@"fixture-account-A"].location==NSNotFound && [description rangeOfString:@"OAuth unsafe"].location==NSNotFound && [description rangeOfString:@"signed?token"].location==NSNotFound,"token, auth fields and signed URLs absent from snapshot");
     NSDictionary *loaded=[LMPlaybackSession loadFromDirectory:directory error:NULL];CHECK(loaded && [[loaded objectForKey:@"tracks"] count]==8 && [[loaded objectForKey:@"time"] doubleValue]==123.75,"roundtrip preserves tracks and exact position");
+    NSDictionary *restoredHints=[[[loaded objectForKey:@"tracks"] objectAtIndex:0] objectForKey:@"lyricsInfo"];
+    CHECK(restoredHints.count==2 && [restoredHints objectForKey:@"hasAvailableSyncLyrics"]==[NSNumber numberWithBool:NO] && [restoredHints objectForKey:@"hasAvailableTextLyrics"]==[NSNumber numberWithBool:YES],"text-only boolean lyrics metadata survives binary plist roundtrip");
+    CHECK(![[[loaded objectForKey:@"tracks"] objectAtIndex:1] objectForKey:@"lyricsInfo"],"malformed optional hints do not invalidate or contaminate track");
+    NSDictionary *partial=[[[loaded objectForKey:@"tracks"] objectAtIndex:2] objectForKey:@"lyricsInfo"];
+    CHECK(![partial objectForKey:@"hasAvailableSyncLyrics"] && [partial objectForKey:@"hasAvailableTextLyrics"]==[NSNumber numberWithBool:YES],"malformed flag ignored independently while valid boolean retained");
+    CHECK([[raw description] rangeOfString:@"PRIVATE-HINT"].location==NSNotFound,"unknown lyrics metadata never persists");
     CHECK([[loaded objectForKey:@"origin"] isEqual:@"Liked tracks"] && [[loaded objectForKey:@"wave"] boolValue],"origin and wave mode preserved");
     CHECK([[loaded objectForKey:@"queue"] isEqual:before],"shuffle traversal, current index, position and repeat preserved exactly");
     LMPlaybackQueue *restored=[[[LMPlaybackQueue alloc] initWithTracks:[loaded objectForKey:@"tracks"] sessionState:[loaded objectForKey:@"queue"]] autorelease];
@@ -61,5 +85,6 @@ int main(void) {
     CHECK([LMPlaybackSession deleteFromDirectory:directory error:NULL],"delete absent snapshot is idempotent");
     NSString *linkdir=[directory stringByAppendingPathComponent:@"linkdir"];symlink([directory fileSystemRepresentation],[linkdir fileSystemRepresentation]);CHECK(![LMPlaybackSession saveTracks:tracks queue:queue time:0 origin:@"x" wave:NO directory:linkdir error:NULL],"symlink destination directory rejected");
     CHECK(![LMPlaybackSession loadFromDirectory:@"relative" error:NULL],"relative directory rejected");
+    AppendedWaveSession(directory);
     [[NSFileManager defaultManager] removeItemAtPath:directory error:NULL];printf("Playback session contracts: %d checks, %d failures\n",checks,failures);[pool drain];return failures?1:0;
 }

@@ -115,9 +115,55 @@ static void PreviousRestartsCurrentTrack(void) {
     CHECK(next != 3 && [queue previousIndexForElapsedTime:9] == next, "restart preserves shuffled cursor");
     CHECK([queue previousIndexForElapsedTime:0] == 3, "early previous follows actual shuffled history");
 }
+static NSArray *TrackIDs(NSInteger first,NSInteger count) {
+    NSMutableArray *tracks=[NSMutableArray array];for(NSInteger i=first;i<first+count;i++)[tracks addObject:[NSDictionary dictionaryWithObjectsAndKeys:[NSNumber numberWithInteger:i],@"id",@"Fixture",@"title",nil]];return tracks;
+}
+static void WaveAppend(void) {
+    NSMutableArray *history=[NSMutableArray arrayWithArray:TrackIDs(1,5)];LMPlaybackQueue *queue=[[[LMPlaybackQueue alloc] initWithTracks:history startIndex:0] autorelease];
+    for(NSInteger batch=1;batch<=2;batch++) {
+        while(!queue.isAtEnd)CHECK([queue nextIndexAutomatically:NO]>=0,"advance through initial or appended Wave batch");
+        NSInteger old=queue.currentIndex;NSDictionary *before=queue.sessionState;
+        NSArray *fresh=[LMPlaybackQueue tracksFromBatch:TrackIDs(batch*5+1,5) excludingTracks:history];
+        CHECK(fresh.count==5 && [queue appendTracks:fresh],"append second/third five-track Wave batch");[history addObjectsFromArray:fresh];
+        CHECK(queue.currentIndex==old && !queue.isAtEnd && [[[queue.sessionState objectForKey:@"order"] subarrayWithRange:NSMakeRange(0,(NSUInteger)(batch*5))] isEqual:[before objectForKey:@"order"]],"append preserves old cursor and complete old traversal history");
+        CHECK([queue nextIndexAutomatically:NO]==batch*5,"advance exactly once into fresh tail");
+    }
+    CHECK(history.count==15,"three Wave batches retain fifteen metadata records");
+    while(!queue.isAtEnd)[queue nextIndexAutomatically:NO];
+    for(NSInteger i=13;i>=0;i--)CHECK([queue previousIndex]==i,"previous crosses both five-track batch boundaries");
+    NSDictionary *state=queue.sessionState;
+    LMPlaybackQueue *restored=[[[LMPlaybackQueue alloc] initWithTracks:history sessionState:state] autorelease];
+    CHECK([restored.sessionState isEqual:state] && [restored nextIndexAutomatically:NO]==1,"appended Wave traversal restores exact state and future next");
+    state=queue.sessionState;CHECK(![queue appendTracks:[NSArray array]] && ![queue appendTracks:(id)[NSNull null]] && [queue.sessionState isEqual:state],"invalid/empty append cannot change queue");
+    LMPlaybackQueue *empty=Queue(0,0);CHECK([empty appendTracks:Tracks(2)] && empty.currentIndex==0 && [empty nextIndexAutomatically:NO]==1,"append can initialize empty queue");
+    NSArray *overlap=[NSArray arrayWithObjects:[NSDictionary dictionaryWithObject:@"00001:9" forKey:@"id"],[NSDictionary dictionaryWithObject:@16 forKey:@"id"],[NSDictionary dictionaryWithObject:@"16" forKey:@"id"],[NSDictionary dictionaryWithObject:@"0" forKey:@"id"],[NSDictionary dictionaryWithObject:@"bad" forKey:@"id"],[NSNull null],nil];
+    NSArray *fresh=[LMPlaybackQueue tracksFromBatch:overlap excludingTracks:history];
+    CHECK(fresh.count==1 && [[[fresh objectAtIndex:0] objectForKey:@"id"] isEqual:@16],"canonical overlap and within-batch duplicates are skipped without evicting history");
+    CHECK([[LMPlaybackQueue canonicalTrackID:[NSDictionary dictionaryWithObject:@"001:2" forKey:@"id"]] isEqual:@"1"] && ![LMPlaybackQueue canonicalTrackID:[NSDictionary dictionaryWithObject:[NSNumber numberWithBool:YES] forKey:@"id"]],"queue IDs normalize positive strings/numbers/album suffix and reject booleans");
+    CHECK([LMPlaybackQueue tracksFromBatch:(id)[NSNull null] excludingTracks:history].count==0,"malformed Wave batch is empty");
+}
+static void ShuffledAppend(void) {
+    for(int cycle=0;cycle<100;cycle++) {
+        LMPlaybackQueue *queue=Queue(5,2);queue.shuffled=YES;queue.repeatMode=LMRepeatOne;
+        [queue nextIndexAutomatically:NO];NSDictionary *before=queue.sessionState;
+        CHECK([queue appendTracks:Tracks(5)] && queue.currentIndex==[[before objectForKey:@"index"] integerValue] && queue.shuffled && queue.repeatMode==LMRepeatOne,"append preserves current shuffle repeat-one mode");
+        NSArray *order=[queue.sessionState objectForKey:@"order"];
+        CHECK([[order subarrayWithRange:NSMakeRange(0,5)] isEqual:[before objectForKey:@"order"]],"shuffle append never reshuffles old history or unplayed old tail");
+        NSSet *newTail=[NSSet setWithArray:[order subarrayWithRange:NSMakeRange(5,5)]];
+        CHECK(newTail.count==5 && [newTail containsObject:@5] && [newTail containsObject:@9],"only new indices shuffled into a complete fresh tail permutation");
+        CHECK([queue nextIndexAutomatically:YES]==queue.currentIndex,"repeat one survives append automatic next");
+        queue.repeatMode=LMRepeatOff;while(!queue.isAtEnd)[queue nextIndexAutomatically:NO];
+        for(NSInteger i=8;i>=0;i--)CHECK([queue previousIndex]==[[order objectAtIndex:(NSUInteger)i] integerValue],"previous retraces exact preserved and appended shuffled order");
+        queue.repeatMode=LMRepeatAll;NSDictionary *state=queue.sessionState;
+        LMPlaybackQueue *restored=[[[LMPlaybackQueue alloc] initWithTracks:Tracks(10) sessionState:state] autorelease];
+        CHECK([restored.sessionState isEqual:state],"session restores complete appended shuffle permutation and repeat mode");
+        CHECK([restored previousIndex]==[[order lastObject] integerValue],"repeat all wraps across complete appended history");
+        NSInteger selected=restored.currentIndex;restored.shuffled=NO;CHECK(restored.currentIndex==selected,"shuffle toggle retains selected original index after append");
+    }
+}
 int main(void) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-    Linear(); Repeats(); EmptyAndSingleton(); Shuffle(); PreviousRestartsCurrentTrack();
+    Linear(); Repeats(); EmptyAndSingleton(); Shuffle(); PreviousRestartsCurrentTrack(); WaveAppend(); ShuffledAppend();
     printf("Queue contract checks: %d, failures: %d\n", checks, failures);
     [pool drain]; return failures ? 1 : 0;
 }

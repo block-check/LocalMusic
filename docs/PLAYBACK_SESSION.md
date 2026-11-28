@@ -37,7 +37,7 @@ and the version/account discriminator. Artists/albums have fixed nested schemas
 and at most 16 entries each, with a 20,000-record aggregate metadata budget. Malformed snapshots are ignored without autoplay.
 
 Saved track metadata is allowlisted: id, title, artists (id/name), albums
-(id/title/artists/coverUri), and coverUri. Only public HTTPS avatars.yandex.net
+(id/title/artists/coverUri), and coverUri, plus the two optional boolean lyricsInfo availability hints. Malformed hints are ignored. Only public HTTPS avatars.yandex.net
 cover addresses without credentials/query/fragment are retained; title/name
 lengths are bounded. OAuth/header fields, API payloads, signed stream/download
 URLs, cookies, audio and lyrics are not persisted. Account name/email shown in

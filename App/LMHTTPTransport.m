@@ -33,6 +33,23 @@ static pthread_once_t LMPSAOnce = PTHREAD_ONCE_INIT;
 static psa_status_t LMPSAStatus = PSA_ERROR_BAD_STATE;
 static void LMInitializePSA(void) { LMPSAStatus = psa_crypto_init(); }
 
+/* Public client profile needed only by the signed lyrics metadata protocol.
+ * The CDN and unrelated API paths must never receive this client header. */
+static BOOL LMLyricsMetadataPathAllowed(NSString *host,NSString *method,NSString *target) {
+    if (![host isEqual:@"api.music.yandex.net"] || ![method isEqual:@"GET"]) return NO;
+    NSRange query=[target rangeOfString:@"?"];NSString *path=query.location==NSNotFound?target:[target substringToIndex:query.location];
+    if (![path hasPrefix:@"/tracks/"] || ![path hasSuffix:@"/lyrics"] || path.length<=15) return NO;
+    NSString *identifier=[path substringWithRange:NSMakeRange(8,path.length-15)];
+    if (!identifier.length || identifier.length>19 || [identifier characterAtIndex:0]=='0') return NO;
+    unsigned long long number=0;
+    for(NSUInteger i=0;i<identifier.length;i++){unichar c=[identifier characterAtIndex:i];if(c<'0'||c>'9'||number>(0x7fffffffffffffffULL-(c-'0'))/10)return NO;number=number*10+c-'0';}
+    return number>0;
+}
+
+static BOOL LMLyricsClientHeaderAllowed(NSString *host,NSString *method,NSString *target,NSString *value) {
+    return [value isEqual:@"YandexMusicAndroid/24023621"] && LMLyricsMetadataPathAllowed(host,method,target);
+}
+
 static NSError *LMHTTPError(NSInteger code, NSString *text) {
     return [NSError errorWithDomain:@"LocalMusic.Transport" code:code userInfo:
         [NSDictionary dictionaryWithObject:text forKey:NSLocalizedDescriptionKey]];
@@ -238,7 +255,7 @@ static BOOL LMWrite(NSData *chunk, FILE *file, NSMutableData *memory, unsigned l
     }
 }
 - (void)performRequest {
-    NSError *error = nil; NSHTTPURLResponse *response = nil; NSData *result = nil;
+    NSError *error = nil, *lyricsStatusError = nil; NSHTTPURLResponse *response = nil; NSData *result = nil;
     FILE *file = NULL; BOOL createdFile = NO;
     mbedtls_ssl_context ssl; mbedtls_ssl_config config; mbedtls_net_context net;
     mbedtls_entropy_context entropy; mbedtls_ctr_drbg_context random; mbedtls_x509_crt ca;
@@ -292,7 +309,8 @@ static BOOL LMWrite(NSData *chunk, FILE *file, NSMutableData *memory, unsigned l
         if (formPost) [headers appendFormat:@"Content-Type: application/x-www-form-urlencoded\r\nContent-Length: %lu\r\n", (unsigned long)[formBody length]];
         for (NSString *name in [_request allHTTPHeaderFields]) {
             NSString *lower = [name lowercaseString], *value = [[_request allHTTPHeaderFields] objectForKey:name];
-            if (![lower isEqualToString:@"authorization"] && ![lower isEqualToString:@"accept"] && ![lower isEqualToString:@"range"] && ![lower isEqualToString:@"if-range"]) continue;
+            BOOL lyricsClient=[lower isEqualToString:@"x-yandex-music-client"] && LMLyricsClientHeaderAllowed(host,[_request HTTPMethod],path,value);
+            if (!lyricsClient && ![lower isEqualToString:@"authorization"] && ![lower isEqualToString:@"accept"] && ![lower isEqualToString:@"range"] && ![lower isEqualToString:@"if-range"]) continue;
             if ([lower isEqualToString:@"authorization"] && !apiHost) { error = LMHTTPError(1, @"Sending a token to an audio server is not allowed."); return; }
             if ([value rangeOfCharacterFromSet:[NSCharacterSet newlineCharacterSet]].location != NSNotFound) { error = LMHTTPError(1, @"Invalid request header."); return; }
             [headers appendFormat:@"%@: %@\r\n", name, value];
@@ -372,7 +390,9 @@ static BOOL LMWrite(NSData *chunk, FILE *file, NSMutableData *memory, unsigned l
         }
         response = [[[NSHTTPURLResponse alloc] initWithURL:url statusCode:(NSInteger)statusNumber HTTPVersion:[parts objectAtIndex:0] headerFields:fields] autorelease];
         if (!(oauthPost ? LMTransportOAuthStatusAllowed((unsigned)statusNumber) : LMTransportStatusAllowed((unsigned)statusNumber, _streamResponse != nil))) {
-            error = LMHTTPError((NSInteger)statusNumber, statusNumber >= 300 && statusNumber < 400 ? @"Server redirect rejected." : @"The server rejected the request. Check your token and subscription."); return;
+            NSError *statusError = LMHTTPError((NSInteger)statusNumber, statusNumber >= 300 && statusNumber < 400 ? @"Server redirect rejected." : @"The server rejected the request. Check your token and subscription.");
+            if (statusNumber >= 400 && statusNumber <= 599 && !_outputPath && !_streamResponse && !_streamData && LMLyricsMetadataPathAllowed(host,[_request HTTPMethod],path)) lyricsStatusError = statusError;
+            else { error = statusError; return; }
         }
         NSString *encoding = [[fields objectForKey:@"content-encoding"] lowercaseString];
         NSString *transfer = [[fields objectForKey:@"transfer-encoding"] lowercaseString];
@@ -380,6 +400,7 @@ static BOOL LMWrite(NSData *chunk, FILE *file, NSMutableData *memory, unsigned l
         NSUInteger maximum = oauthPost ? 65536 : (_outputPath || _streamData ? 100 * 1024 * 1024 : 8 * 1024 * 1024);
         if (apiHost && [[url path] isEqualToString:@"/search"] && [[_request HTTPMethod] isEqualToString:@"GET"])
             maximum = MIN(maximum, 1024 * 1024);
+        if (lyricsStatusError) maximum = MIN(maximum, 65536);
         unsigned long long remaining = 0, total = 0;
         enum LMTransportFraming framing;
         if (!LMTransportResponseFraming([lengthText UTF8String], [transfer UTF8String], [encoding UTF8String], maximum, &framing, &remaining)) {
@@ -429,6 +450,7 @@ static BOOL LMWrite(NSData *chunk, FILE *file, NSMutableData *memory, unsigned l
         if (file && fflush(file)) { error = LMHTTPError(22, @"Could not save the downloaded file."); return; }
         result = memory;
     } @finally {
+        if (lyricsStatusError) error = lyricsStatusError; /* Error-body capture is best effort, HTTP failure remains authoritative. */
         if ([self isCancelled]) error = LMHTTPError(NSURLErrorCancelled, @"Request cancelled.");
         /* Clear under the same lock before close so cancel can never shutdown
          * a descriptor subsequently reused by a different request. */

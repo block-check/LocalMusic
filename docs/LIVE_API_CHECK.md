@@ -24,8 +24,11 @@ JSON-shaped/HTML-shaped/other classification, transport result and elapsed time.
 It never prints response text. A response object is created by production
 transport only after TLS certificate verification and HTTP header parsing;
 therefore a verified HTTP401 would still demonstrate a trusted TLS connection.
-The unchanged transport rejects HTTP error statuses before reading their body,
-so such a report explicitly labels its missing captured body
+The transport normally rejects HTTP error statuses before reading their body.
+A narrowly scoped exception now captures at most 64 KiB for failed GET lyrics
+metadata requests on the exact API origin, while preserving the HTTP error;
+CDN, unrelated API, OAuth and redirect behavior remain unchanged. Other errors
+explicitly label their missing captured body
 `not-read-on-http-error`; zero captured bytes would not mean the server sent no
 body. A public successful Search body of at most 1 MiB is saved locally under
 ignored `build/live-search/` for parser diagnosis. Account response text is not

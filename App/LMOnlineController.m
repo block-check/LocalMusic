@@ -168,6 +168,7 @@ static NSString *LMAccountCaptionText(id value) {
     [self showItems:tracks kind:@"tracks"];
 }
 - (void)showItems:(id)tracks kind:(NSString *)kind {
+    _showingWaveResults = NO;
     NSMutableArray *valid = [NSMutableArray array];
     if ([tracks isKindOfClass:[NSArray class]]) {
         for (id track in tracks) {
@@ -180,6 +181,7 @@ static NSString *LMAccountCaptionText(id value) {
     [self.tableView reloadData];
 }
 - (void)setSearchTypesVisible:(BOOL)visible {
+    if (!visible) { _search.text = @""; _scope.enabled = NO; }
     _scope.hidden = !visible;
     UIView *header = self.tableView.tableHeaderView;
     CGFloat height = visible ? 80 : 44;
@@ -304,6 +306,7 @@ static NSString *LMAccountCaptionText(id value) {
     [self loadAccountAndLikes:YES];
 }
 - (void)resetAccountState {
+    [self invalidateWaveRequest];
     [LMPlaybackSession deleteFromDirectory:[LMPlaybackSession defaultDirectory] error:NULL];
     _resumePending = NO; _resumeSeekInFlight = NO; _resumePosition = 0;
     [_accountCaption release]; _accountCaption = nil;
@@ -457,6 +460,7 @@ static NSString *LMAccountCaptionText(id value) {
          (unsigned long)[_queue count], _playbackQueue.shuffled ? @" · Shuffle On" : @""] : nil;
 }
 - (void)replaceQueue:(NSArray *)tracks startIndex:(NSInteger)index {
+    [self invalidateWaveRequest];
     _waveMode = NO;
     [_queueOrigin release]; _queueOrigin = [([_likedIDs count] ? @"Liked Tracks" : @"Tracks") copy];
     [_queue release]; _queue = [tracks copy];
@@ -497,25 +501,57 @@ static NSString *LMAccountCaptionText(id value) {
         }];
     }];
 }
+- (void)invalidateWaveRequest { ++_waveRequestSerial; _waveLoading = NO; }
 - (void)loadWave {
+    /* An explicit Collection > My Wave selection starts a fresh station. */
+    [self invalidateWaveRequest];
     [self setSearchTypesVisible:NO];
     [self clearLikedPages];
-    NSUInteger generation = ++_generation;
-    NSUInteger playback = ++_playGeneration;
+    NSUInteger generation = ++_generation, playback = ++_playGeneration;
+    NSUInteger ticket = ++_waveRequestSerial; _waveLoading = YES;
     _message.text = @"Loading My Wave…";
-    NSString *afterID = LMText([_currentTrack objectForKey:@"id"]);
-    [[LMCatalogClient sharedClient] waveTracksAfterID:[afterID length] ? afterID : nil completion:^(id tracks, NSError *error) {
+    [[LMCatalogClient sharedClient] waveTracksAfterID:nil completion:^(id tracks, NSError *error) {
+        if (ticket != _waveRequestSerial) return;
+        _waveLoading = NO;
         if (generation != _generation || playback != _playGeneration) return;
         if (error) { [self error:error]; return; }
-        [self showTracks:tracks];
+        NSArray *fresh = [LMPlaybackQueue tracksFromBatch:tracks excludingTracks:nil];
+        [self showTracks:fresh];
         if (![_results count]) return;
         [self replaceQueue:_results startIndex:0]; _waveMode = YES;
         [_queueOrigin release]; _queueOrigin = [@"My Wave" copy];
+        _showingWaveResults = YES;
         [self playIndex:0];
+    }];
+}
+- (void)extendWave {
+    if (!_waveMode || !_playbackQueue.isAtEnd || _waveLoading || _queueIndex < 0 || (NSUInteger)_queueIndex >= _queue.count) return;
+    _waveLoading = YES; NSUInteger ticket = ++_waveRequestSerial;
+    NSUInteger playback = _playGeneration;
+    LMPlaybackQueue *queue = _playbackQueue; NSArray *history = _queue;
+    NSString *afterID = [LMPlaybackQueue canonicalTrackID:[history objectAtIndex:(NSUInteger)queue.currentIndex]];
+    _message.text = @"Loading more My Wave tracks…";
+    [[LMCatalogClient sharedClient] waveTracksAfterID:afterID completion:^(id tracks, NSError *error) {
+        if (ticket != _waveRequestSerial) return;
+        _waveLoading = NO;
+        if (playback != _playGeneration || !_waveMode || queue != _playbackQueue || history != _queue || !queue.isAtEnd) return;
+        if (error) { [self playbackError:error]; return; }
+        NSArray *fresh = [LMPlaybackQueue tracksFromBatch:tracks excludingTracks:history];
+        if (!fresh.count) { _message.text = @"No new My Wave tracks are available. Try Next again."; return; }
+        if (![queue appendTracks:fresh]) { _message.text = @"The My Wave queue could not be extended."; return; }
+        NSArray *combined = [history arrayByAddingObjectsFromArray:fresh];
+        [_queue release]; _queue = [combined copy];
+        if (_showingWaveResults) { [self showTracks:_queue]; _showingWaveResults = YES; }
+        [self savePlaybackSession];
+        /* The previous cursor was at its tail. Append does not move it; this
+         * single manual step enters the new tail without applying Repeat One. */
+        NSInteger next = [queue nextIndexAutomatically:NO];
+        if (next >= 0) [self playIndex:next];
     }];
 }
 - (void)playIndex:(NSInteger)index {
     if (index < 0 || (NSUInteger)index >= [_queue count]) return;
+    [self invalidateWaveRequest];
     NSDictionary *selectedTrack = [_queue objectAtIndex:index];
     BOOL restoring = _resumePending && !_player.currentItem && index == _queueIndex &&
         [LMText([_currentTrack objectForKey:@"id"]) isEqualToString:LMText([selectedTrack objectForKey:@"id"])];
@@ -587,6 +623,7 @@ static NSString *LMAccountCaptionText(id value) {
     self.navigationItem.prompt = @"Buffering…";
     [item addObserver:self forKeyPath:@"status" options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionInitial context:self];
     [_currentTrack release]; _currentTrack = [track copy];
+    [self.tableView reloadData];
     [[NSNotificationCenter defaultCenter] postNotificationName:@"LMNowPlayingChanged" object:track userInfo:[NSDictionary dictionaryWithObject:_player forKey:@"player"]];
     if (!_resumePending && !_resumeSeekInFlight) [_player play];
     _playButton.title = @"Pause";
@@ -615,7 +652,7 @@ static NSString *LMAccountCaptionText(id value) {
     [settings setBool:queue.shuffled forKey:@"shuffle"];
     [settings setInteger:queue.repeatMode forKey:@"repeatMode"];
     [self queueOptionsChanged:nil];
-    [self showTracks:tracks]; [self showQueueStatus];
+    [self showTracks:tracks]; _showingWaveResults = _waveMode; [self showQueueStatus];
 }
 - (void)savePlaybackSession {
     if (!_currentTrack || !_playbackQueue || _queueIndex < 0 || (NSUInteger)_queueIndex >= [_queue count] ||
@@ -743,6 +780,7 @@ static NSString *LMAccountCaptionText(id value) {
     else [self resumeOnline];
 }
 - (void)pauseOnline {
+    [self invalidateWaveRequest];
     ++_playGeneration; _resumeSeekInFlight = NO;
     [self cancelStreamRequest]; [_player.currentItem cancelPendingSeeks];
     self.navigationItem.prompt = nil; [_player pause]; _playButton.title = @"Play";
@@ -776,18 +814,19 @@ static NSString *LMAccountCaptionText(id value) {
     if (index < 0 || (NSUInteger)index >= [_queue count]) return;
     if (_player.currentItem && [playingID length] &&
         [playingID isEqualToString:LMText([[_queue objectAtIndex:index] objectForKey:@"id"])]) {
+        [self invalidateWaveRequest];
         ++_playGeneration; _resumePending = NO; _resumeSeekInFlight = NO; _resumePosition = 0;
         [self cancelStreamRequest]; [_player.currentItem cancelPendingSeeks]; _queueIndex = index;
         [self showQueueStatus];
         [_player seekToTime:kCMTimeZero toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
     } else { if (_resumePending && index == _queueIndex) _resumePosition = 0; [self playIndex:index]; }
 }
-- (void)next { [self dismissKeyboard]; NSInteger index = [_playbackQueue nextIndexAutomatically:NO]; if (_playbackQueue && index >= 0) [self playIndex:index]; else if (_waveMode) [self loadWave]; }
+- (void)next { [self dismissKeyboard]; NSInteger index = [_playbackQueue nextIndexAutomatically:NO]; if (_playbackQueue && index >= 0) [self playIndex:index]; else if (_waveMode) [self extendWave]; }
 - (void)ended:(NSNotification *)notification {
     if (notification.object != _player.currentItem) return;
     NSInteger index = _playbackQueue ? [_playbackQueue nextIndexAutomatically:YES] : -1;
     if (index >= 0) [self playIndex:index];
-    else if (_waveMode) [self loadWave];
+    else if (_waveMode) [self extendWave];
     else _playButton.title = @"Play";
 }
 - (void)otherPlayback:(NSNotification *)notification { [self pauseOnline]; }
@@ -803,12 +842,19 @@ static NSString *LMAccountCaptionText(id value) {
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"OnlineTrack"];
     if (!cell) cell = [[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"OnlineTrack"] autorelease];
+    cell.textLabel.font = [UIFont systemFontOfSize:17];
+    cell.textLabel.textColor = [UIColor blackColor];
+    cell.accessibilityTraits &= ~UIAccessibilityTraitSelected;
     if (indexPath.row < 0 || (NSUInteger)indexPath.row >= [_results count]) {
         cell.textLabel.text = @""; cell.detailTextLabel.text = @"";
         cell.accessoryType = UITableViewCellAccessoryNone;
         return cell;
     }
     NSDictionary *track = [_results objectAtIndex:indexPath.row];
+    NSString *currentID = [LMPlaybackQueue canonicalTrackID:_currentTrack];
+    BOOL current = [_resultKind isEqualToString:@"tracks"] && currentID.length &&
+        [currentID isEqualToString:[LMPlaybackQueue canonicalTrackID:track]];
+    if (current) { cell.textLabel.font = [UIFont boldSystemFontOfSize:17]; cell.textLabel.textColor = [UIColor blueColor]; cell.accessibilityTraits |= UIAccessibilityTraitSelected; }
     cell.textLabel.text = [_resultKind isEqualToString:@"artists"] ? LMText([track objectForKey:@"name"]) : LMText([track objectForKey:@"title"]);
     NSMutableArray *names = [NSMutableArray array];
     id artists = [track objectForKey:@"artists"];
@@ -843,8 +889,7 @@ static NSString *LMAccountCaptionText(id value) {
         }
         [tableView deselectRowAtIndexPath:indexPath animated:YES]; return;
     }
-    _waveMode = NO;
-    [self replaceQueue:_results startIndex:indexPath.row];
+    if (!(_waveMode && _showingWaveResults)) [self replaceQueue:_results startIndex:indexPath.row];
     [self playIndex:indexPath.row];
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     [_search resignFirstResponder];

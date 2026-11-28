@@ -78,6 +78,15 @@ static NSDictionary *LMSessionTrack(id raw) {
     NSString *title = LMSessionText([raw objectForKey:@"title"], 1024), *cover = LMSessionCover([raw objectForKey:@"coverUri"]);
     if (title) [track setObject:title forKey:@"title"];
     if (cover) [track setObject:cover forKey:@"coverUri"];
+    id hints=[raw objectForKey:@"lyricsInfo"];
+    if ([hints isKindOfClass:[NSDictionary class]]) {
+        NSMutableDictionary *clean=[NSMutableDictionary dictionary];
+        for (NSString *key in [NSArray arrayWithObjects:@"hasAvailableSyncLyrics",@"hasAvailableTextLyrics",nil]) {
+            id flag=[hints objectForKey:key];
+            if (flag==[NSNumber numberWithBool:YES] || flag==[NSNumber numberWithBool:NO]) [clean setObject:[NSNumber numberWithBool:[flag boolValue]] forKey:key];
+        }
+        if ([clean count]) [track setObject:clean forKey:@"lyricsInfo"];
+    }
     id artists = [raw objectForKey:@"artists"];
     if (artists) { NSArray *clean = LMSessionArtists(artists); if (!clean) return nil; [track setObject:clean forKey:@"artists"]; }
     id albums = [raw objectForKey:@"albums"];

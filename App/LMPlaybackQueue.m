@@ -1,6 +1,25 @@
 #import "LMPlaybackQueue.h"
 #include <stdlib.h>
+#include <stdint.h>
 #include <math.h>
+
+static NSString *LMQueueTrackID(id track) {
+    if(![track isKindOfClass:[NSDictionary class]])return nil;
+    id raw=[track objectForKey:@"id"];
+    if([raw isKindOfClass:[NSNumber class]] && (raw==[NSNumber numberWithBool:YES] || raw==[NSNumber numberWithBool:NO]))return nil;
+    NSString *text=[raw isKindOfClass:[NSString class]]?raw:[raw isKindOfClass:[NSNumber class]]?[raw stringValue]:nil;
+    if(!text.length || text.length>80)return nil;
+    NSArray *parts=[text componentsSeparatedByString:@":"];if(parts.count>2)return nil;
+    NSString *canonical=nil;
+    for(NSString *part in parts) {
+        if(!part.length || part.length>19)return nil;
+        unsigned long long value=0;
+        for(NSUInteger i=0;i<part.length;i++){unichar c=[part characterAtIndex:i];if(c<'0'||c>'9'||value>(0x7fffffffffffffffULL-(c-'0'))/10)return nil;value=value*10+c-'0';}
+        if(!value)return nil;
+        if(!canonical)canonical=[NSString stringWithFormat:@"%llu",value];
+    }
+    return canonical;
+}
 
 @implementation LMPlaybackQueue
 @synthesize currentIndex = _currentIndex;
@@ -49,6 +68,26 @@
         _shuffled = (BOOL)shuffle; _repeatMode = (LMRepeatMode)repeat;
     }
     return self;
+}
+
+- (BOOL)isAtEnd { return _count && _currentIndex>=0 && _position+1==_count; }
+- (BOOL)appendTracks:(NSArray *)tracks {
+    if(![tracks isKindOfClass:[NSArray class]] || !tracks.count || _count>UINT32_MAX || tracks.count>UINT32_MAX-_count)return NO;
+    NSUInteger oldCount=_count,newCount=_count+tracks.count;
+    for(NSUInteger i=oldCount;i<newCount;i++)[_order addObject:[NSNumber numberWithUnsignedInteger:i]];
+    if(_shuffled)for(NSUInteger i=newCount-1;i>oldCount;i--){NSUInteger j=oldCount+arc4random_uniform((uint32_t)(i-oldCount+1));[_order exchangeObjectAtIndex:i withObjectAtIndex:j];}
+    _count=newCount;
+    if(_currentIndex<0){_position=0;_currentIndex=[[_order objectAtIndex:0] integerValue];}
+    return YES;
+}
++ (NSString *)canonicalTrackID:(id)track { return LMQueueTrackID(track); }
++ (NSArray *)tracksFromBatch:(id)batch excludingTracks:(NSArray *)existing {
+    if(![batch isKindOfClass:[NSArray class]])return [NSArray array];
+    NSMutableSet *seen=[NSMutableSet set];
+    if([existing isKindOfClass:[NSArray class]])for(id track in existing){NSString *key=LMQueueTrackID(track);if(key)[seen addObject:key];}
+    NSMutableArray *fresh=[NSMutableArray array];
+    for(id track in batch){NSString *key=LMQueueTrackID(track);if(!key || [seen containsObject:key])continue;[seen addObject:key];[fresh addObject:track];}
+    return [[fresh copy] autorelease];
 }
 
 - (void)setRepeatMode:(LMRepeatMode)mode {

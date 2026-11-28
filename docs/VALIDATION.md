@@ -234,3 +234,38 @@ Live CA SHA256427c064216761a1e72a8b30f0d954d08cb6e4435a82091fb865afd20c8497285
 совпадает с CA внутри итогового IPA0.2.6. Auth/login и UIKit/нажатия на iPhone
 этими тестами не проверены. Отчёты: `LIVE_API_CHECK.md`, `SEARCH_TESTING.md`,
 `SEARCH_COMPATIBILITY.md` и `build/releases/LocalMusic-0.2.6.validation.json`.
+
+## Итоговая сборка 0.2.7
+
+IPA: `build/releases/LocalMusic-0.2.7.ipa`, version0.2.7/build9,774231байт.
+SHA256: `75d483c84b2ba12c5fbaa46bf6e4dacd778d561ed9a27d0d1c37dc86d8a44c8b`.
+ARMv7/iOS6, CodeDirectory SHA1/SHA256196страниц, Keychain entitlements,
+все App/third_party source SHA и executable архива проверены. Объединённые
+24 актуальных Objective-C SHA соответствуют чистым analyzer records;
+6 изменённых файлов проверены заново. Ранний analyzer выявил неподходящее
+семейство имени newTracksFromBatch для autoreleased результата: метод
+переименован tracksFromBatch, исходные предупреждения сохранены отдельно.
+
+Полный `tools/test_all.py` прошёл с разрешённым loopback:
+Python63, Parser151, API221, Credentials30, OAuth103, Diagnostics105,
+Content160, Catalog47, Queue6446, Session76, Download44, Audio24, Library49,
+Proxy172, TLS102, Search198/22сценария, Lyrics227/27сценариев. Лог:
+`build/release-0.2.7-tests.log`. Нет утверждения об исполнении UIKit или AVPlayer.
+
+Lyrics: metadata-header реально передаётся только точному API GET lyrics;
+неправильные paths/values/CDN/OAuth и redirects проверены на проводе.
+Небольшой error body сохраняется только для lyrics metadata (до64KiB),
+HTTP-статус остаётся главным даже при повреждённом/oversized теле. Формат
+выбирается по двум явным boolean hints, cache учитывает формат, hints
+сохраняются в session. EmptyLRC fallback и x-lrc MIME проверены.
+Реальная сеть:8signed metadata-запросов без OAuth дали401 при корректной
+проверке CA/hostname. CA итогового IPA совпадает с проверенным bundle.
+Это НЕ доказывает успешный authenticated lyrics или причину user403.
+Протокол, стенд и ограничения: `LYRICS.md`, `LYRICS_TESTING.md`.
+
+Wave: партии5→10→15 не теряют старую permutation/cursor/history и session;
+Previous переходит назад через обе границы. Результаты других страниц не
+перезаписываются продолжением Wave. Текущий трек выделяется, query очищается
+при уходе из Search context; keyboard gestures не менялись. Эти UI actions
+компилировались и проверялись по коду, физическая проверка ещё нужна.
+Описание: `WAVE_QUEUE.md`. Итоговые квитанции — в `build/releases/`.
