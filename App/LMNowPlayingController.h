@@ -24,6 +24,7 @@
     BOOL _following;
     UISlider *_position;
     UILabel *_positionLabel;
+    UIButton *_repeatButton;
     BOOL _seeking;
     id<LMNowPlayingActions> _actions;
     UIBarButtonItem *_likeButton;

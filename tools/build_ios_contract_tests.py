@@ -17,9 +17,10 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 BIN = ROOT / 'toolchain/linux/iphone/bin'
 SUITES = {
-    'api': ('API', ['App/LMAPIClient.m', 'App/LMDiagnosticReport.m', 'App/LMTransportRules.c', 'tests/host/APIContractTests.m']),
+    'search': ('Search', ['App/LMSearchJSON.m', 'App/LMSearchResults.m', 'tests/host/SearchJSONContractTests.m']),
+    'api': ('API', ['App/LMAPIClient.m', 'App/LMSearchJSON.m', 'App/LMSearchResults.m', 'App/LMDiagnosticReport.m', 'App/LMTransportRules.c', 'tests/host/APIContractTests.m']),
     'content': ('Content', ['App/LMContentClient.m', 'tests/host/ContentContractTests.m']),
-    'catalog': ('Catalog', ['App/LMAPIClient.m', 'App/LMDiagnosticReport.m', 'App/LMCatalogClient.m', 'App/LMTransportRules.c',
+    'catalog': ('Catalog', ['App/LMAPIClient.m', 'App/LMSearchJSON.m', 'App/LMSearchResults.m', 'App/LMDiagnosticReport.m', 'App/LMCatalogClient.m', 'App/LMTransportRules.c',
                              'tests/host/CatalogContractTests.m']),
     'session': ('Session', ['App/LMPlaybackSession.m', 'App/LMPlaybackQueue.m', 'tests/host/SessionContractTests.m']),
     'queue': ('Queue', ['App/LMPlaybackQueue.m', 'tests/host/QueueContractTests.m']),

@@ -7,7 +7,7 @@ access, network request, upload or extra entitlement is used.
 
 `+[LMDiagnosticReport recordSearchPhase:bytes:items:]` accepts exactly:
 ui-submit, request-scheduled, request-start, response-received,
-json-parse-start, json-parsed, search-completion, render-start,
+json-parse-start, json-check-passed, json-parsed, search-completion, render-start,
 render-complete, request-error. ui-submit starts a new trace. Other phases
 before the first ui-submit in a new process are ignored, preserving the prior
 launch's evidence. Root integration should discard stale/cancelled callbacks;
@@ -49,7 +49,7 @@ RSS sample does not prove a crash cause or that jetsam occurred. A pre-existing
 NSException handler is chained; its behavior is outside this module.
 
 Validation: `python3 tools/run_host_diagnostics_tests.py` runs the actual
-App/LMDiagnosticReport.m on GNUstep:103 checks pass. Tests cover exception and
+App/LMDiagnosticReport.m on GNUstep:105 checks pass. Tests cover exception and
 trace redaction, numeric/phase bounds, malformed/oversized/deep JSON, actual
 atomic trace writes and24-event retention, preserving a prior trace before a
 new Search, read-only loading, combined display, deleting both reports,
@@ -60,3 +60,7 @@ handler is installed and no process is deliberately crashed. Both production
 modules compile ARMv7/iOS6.0 with iPhoneOS6.1 SDK under `-Wall -Wextra -Werror`.
 Actual iOS RSS, file protection, native UI/clipboard and crash persistence remain
 runtime-unverified. Emulator work remains cancelled; no new VM was used.
+
+`json-check-passed` marks successful completion of the bounded JSON precheck.
+It does not mean decoding or rendering completed, and does not establish the
+cause of a later native fault. The phase stores only the same numeric metadata.

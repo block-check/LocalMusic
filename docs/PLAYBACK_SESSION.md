@@ -1,9 +1,8 @@
 # Playback session restoration
 
 At launch, a valid saved session restores the current track, source queue,
-shuffle permutation/history, repeat mode and playback position. The Player
-screen opens after the app becomes active and its navigation controller is
-ready. Restoration creates an empty, paused AVPlayer: it neither resolves a
+shuffle permutation/history, repeat mode and playback position. The app stays on its ordinary collection screen; the Player opens only when
+the user presses Player. Restoration creates an empty, paused AVPlayer: it neither resolves a
 stream URL nor starts audio. Cover/lyrics and account metadata can still load
 normally. Playback starts only after an explicit playback control action.
 

@@ -1,6 +1,7 @@
 #import "LMNowPlayingController.h"
 #import "LMContentClient.h"
 #import "LMAudioCoordinator.h"
+#import "LMVisualAssets.h"
 #import <CoreMedia/CoreMedia.h>
 #import <MediaPlayer/MediaPlayer.h>
 #import <ImageIO/ImageIO.h>
@@ -84,7 +85,12 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
     [metadata addSubview:_position];
     _positionLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     _positionLabel.font = [UIFont systemFontOfSize:12]; _positionLabel.text = @"0:00";
+    _positionLabel.textAlignment = NSTextAlignmentCenter;
+    _positionLabel.adjustsFontSizeToFitWidth = YES;
     [metadata addSubview:_positionLabel];
+    _repeatButton = [(UIButton *)[LMVisualAssets buttonWithAsset:@"player_repeat_off" label:@"Repeat" target:self action:@selector(toggleRepeat)].customView retain];
+    [metadata addSubview:_repeatButton];
+    [self updateRepeatButton];
     _lyricsTable = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
     _lyricsTable.tableHeaderView = metadata;
     _lyricsTable.delegate = self; _lyricsTable.dataSource = self;
@@ -103,15 +109,36 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
     CGFloat y = cover + 12;
     _caption.frame = CGRectMake(8, y, width - 16, 40);
     _artistLabel.frame = CGRectMake(8, y + 40, width - 16, 44);
-    _status.frame = CGRectMake(8, y + 84, width - 16, 32);
-    _position.frame = CGRectMake(8, y + 120, width - 88, 24);
-    _positionLabel.frame = CGRectMake(width - 72, y + 120, 64, 24);
-    CGFloat lyricsY = y + 150;
+    _position.frame = CGRectMake(8, y + 88, width - 68, 24);
+    _positionLabel.frame = CGRectMake(width - 52, y + 88, 44, 24);
+    _positionLabel.textAlignment = NSTextAlignmentRight;
+    _repeatButton.frame = CGRectMake(width - 52, y + 116, 44, 44);
+    _status.frame = CGRectMake(8, y + 164, width - 16, 32);
+    CGFloat lyricsY = y + 200;
     UIView *metadata = _lyricsTable.tableHeaderView;
     if (metadata.frame.size.width != width || metadata.frame.size.height != lyricsY) {
         metadata.frame = CGRectMake(0, 0, width, lyricsY);
         _lyricsTable.tableHeaderView = metadata;
     }
+}
+- (void)updateRepeatButton {
+    NSInteger mode = [[NSUserDefaults standardUserDefaults] integerForKey:@"repeatMode"];
+    if (mode < 0 || mode > 2) mode = 0;
+    NSString *asset = [[NSArray arrayWithObjects:@"player_repeat_off", @"player_repeat_track", @"player_repeat_on", nil] objectAtIndex:mode];
+    [_repeatButton setImage:[LMVisualAssets image:asset] forState:UIControlStateNormal];
+    _repeatButton.accessibilityLabel = @"Repeat";
+    _repeatButton.accessibilityValue = [[NSArray arrayWithObjects:@"Off", @"One", @"All", nil] objectAtIndex:mode];
+}
+- (void)toggleRepeat {
+    NSUserDefaults *settings = [NSUserDefaults standardUserDefaults];
+    NSInteger mode = [settings integerForKey:@"repeatMode"];
+    if (mode < 0 || mode > 2) mode = 0;
+    [settings setInteger:(mode + 1) % 3 forKey:@"repeatMode"];
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"LMQueueOptionsChanged" object:self];
+}
+- (void)repeatChanged:(NSNotification *)notification {
+    if (![NSThread isMainThread]) { [self performSelectorOnMainThread:@selector(repeatChanged:) withObject:notification waitUntilDone:NO]; return; }
+    [self updateRepeatButton];
 }
 - (void)openArtist { [_actions showArtistsForTrack:_track]; }
 - (void)trackChanged:(NSNotification *)notification {
@@ -186,6 +213,8 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
     [super viewDidAppear:animated];
     [self becomeFirstResponder];
     _visible = YES;
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(repeatChanged:) name:@"LMQueueOptionsChanged" object:nil];
+    [self updateRepeatButton];
     if (_actions) [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(likeStateChanged:) name:@"LMLikeStateChanged" object:_actions];
     [_actions refreshLikeState];
     [self updateLikeButton];
@@ -198,6 +227,7 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
 }
 - (void)viewWillDisappear:(BOOL)animated {
     _visible = NO;
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:@"LMQueueOptionsChanged" object:nil];
     if (_actions) [[NSNotificationCenter defaultCenter] removeObserver:self name:@"LMLikeStateChanged" object:_actions];
     ++_generation;
     [[NSNotificationCenter defaultCenter] removeObserver:self name:@"LMNowPlayingChanged" object:nil];
@@ -257,7 +287,7 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
     _lyricsTable.delegate = nil; _lyricsTable.dataSource = nil;
     [_player release]; [_track release]; [_artwork release]; [_caption release]; [_artistLabel release];
     [_status release]; [_lyricsTable release]; [_lines release];
-    [_position release]; [_positionLabel release]; [_likeButton release];
+    [_position release]; [_positionLabel release]; [_repeatButton release]; [_likeButton release];
     [super dealloc];
 }
 @end

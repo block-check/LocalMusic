@@ -32,7 +32,7 @@ def main():
     sources = [ROOT / 'tests/ios/RuntimeSmokeApp.m', ROOT / 'App/LMNowPlayingController.m',
                    ROOT / 'App/LMCredentials.m', ROOT / 'App/LMAudioCoordinator.m',
                    ROOT / 'App/LMStreamProxy.m', ROOT / 'App/LMHTTPRules.c',
-                   ROOT / 'App/LMAPIClient.m', ROOT / 'App/LMTransportRules.c']
+                   ROOT / 'App/LMAPIClient.m', ROOT / 'App/LMSearchJSON.m', ROOT / 'App/LMSearchResults.m', ROOT / 'App/LMTransportRules.c']
     if args.profile:
         sources.append(ROOT / 'tests/ios/ResourceSampler.m')
     checked_sources = sources + sorted((ROOT / 'App').glob('*.h'))

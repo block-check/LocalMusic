@@ -81,6 +81,9 @@ int main(void) {
     NSString *traceText=[LMDiagnosticReport textForSearchTraceData:traceBytes];
     CHECK([traceText rangeOfString:@"json-parsed bytes=12345 items=27 rss_bytes=50331648"].location!=NSNotFound);
     for(NSString *word in [NSArray arrayWithObjects:@"OAuth",@"Authorization",@"credential",@"example.org",@"private",@"987654",@"lil peep",nil]) CHECK([traceText rangeOfString:word].location==NSNotFound);
+    [event setObject:@"json-check-passed" forKey:@"phase"];
+    traceText=[LMDiagnosticReport textForSearchTraceData:[NSJSONSerialization dataWithJSONObject:trace options:0 error:NULL]];
+    CHECK([traceText rangeOfString:@"json-check-passed bytes=12345 items=27"].location!=NSNotFound);
     [event setObject:@0 forKey:@"rss_bytes"];
     traceText=[LMDiagnosticReport textForSearchTraceData:[NSJSONSerialization dataWithJSONObject:trace options:0 error:NULL]];
     CHECK([traceText rangeOfString:@"rss_bytes=unavailable"].location!=NSNotFound);
@@ -112,6 +115,9 @@ int main(void) {
     NSDictionary *disk=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:tracePath] options:0 error:NULL];
     CHECK([[disk objectForKey:@"events"] count]==1);
     CHECK([[[[disk objectForKey:@"events"] objectAtIndex:0] objectForKey:@"phase"] isEqual:@"ui-submit"]);
+    [LMDiagnosticReport recordSearchPhase:@"json-check-passed" bytes:78698 items:0];
+    disk=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:tracePath] options:0 error:NULL];
+    CHECK([[[[disk objectForKey:@"events"] lastObject] objectForKey:@"phase"] isEqual:@"json-check-passed"]);
     NSData *before=[NSData dataWithContentsOfFile:tracePath];
     [LMDiagnosticReport recordSearchPhase:secret bytes:1 items:2]; CHECK([[NSData dataWithContentsOfFile:tracePath] isEqual:before]);
     for(int i=0;i<40;i++) [LMDiagnosticReport recordSearchPhase:@"response-received" bytes:(NSUInteger)i items:2];

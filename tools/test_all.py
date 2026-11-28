@@ -15,14 +15,15 @@ def main():
     commands = [[sys.executable, '-m', 'unittest', 'discover', '-s', 'tests', '-v']]
     if not args.unit_only:
         commands.extend([sys.executable, name] for name in (
-            'tools/run_host_api_tests.py', 'tools/run_host_credentials_tests.py',
+            'tools/run_host_search_tests.py', 'tools/run_host_api_tests.py', 'tools/run_host_credentials_tests.py',
             'tools/run_host_oauth_tests.py',
             'tools/run_host_diagnostics_tests.py',
             'tools/run_host_content_tests.py', 'tools/run_host_catalog_tests.py',
             'tools/run_host_queue_tests.py', 'tools/run_host_session_tests.py',
             'tools/run_host_download_tests.py',
             'tools/run_host_audio_tests.py', 'tools/run_host_library_tests.py',
-            'tools/run_host_proxy_tests.py', 'tests/run_transport_integration.py'))
+            'tools/run_host_proxy_tests.py', 'tests/run_transport_integration.py',
+            'tests/run_search_integration.py'))
     for command in commands:
         print('\nRunning:', ' '.join(command), flush=True)
         subprocess.run(command, cwd=ROOT, check=True)

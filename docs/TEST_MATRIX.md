@@ -10,7 +10,8 @@
 |---|---|---|
 | Python unittest | IPA/ZIP/Mach-O, ObjC metadata, ARM/Thumb decoding | Не исполняет оригинальный IPA |
 | Нативные C harness | Те же C-правила HTTP, Range, чисел, доменов, что использует приложение | Нет Foundation, UIKit, аудио |
-| GNUstep API contract | Настоящий `LMAPIClient`, Foundation JSON/XML/URL, подпись MP3 URL | Токен и сеть — фикстуры; dispatch синхронный; Keychain не проверяется |
+| GNUstep API contract | Настоящий `LMAPIClient`, совместимый Search JSON, Foundation JSON остальных API/XML/URL, подпись MP3 URL | Токен и сеть — фикстуры; dispatch синхронный; Keychain не проверяется |
+| Search chain integration | Реальный TLS → production transport → API → совместимый JSON-парсер → модель результатов; callback после освобождения worker pool | Собственный queued dispatch adapter и GNUstep; не UIKit и не runtime iOS6 |
 | Локальный TLS integration | Настоящий сетевой транспорт с локальным TLS-сервером и тестовыми сертификатами | Linux сокеты/часы/runtime, а не iOS |
 | Локальный proxy integration | Настоящий loopback HTTP-мост и клиентские сокеты с фикстурой upstream | Не AVPlayer и не системный iOS audio stack |
 | Cross build | ARMv7 объектный код, SDK6.1, deployment6.0, линковка/подпись/IPA | Успешная сборка не означает запуск |
@@ -36,7 +37,7 @@ GNUstep — дополнительный тестовый runtime, а не эм�
 | Лайкнутые альбомы | В 0.2.3: Collection → Liked Albums → треки | Нормализация проверена локально; UI требует iPhone |
 | Кэш плеера | В 0.2.4: одна обложка и одни успешные lyrics в памяти, по 2MiB | 113 content-проверок; не диск и не офлайн-медиа |
 | Восстановление Player | В 0.2.4: последний трек, очередь, shuffle-порядок и позиция, на паузе | 53 session-проверки и queue-контракты; UIKit/seek требуют iPhone |
-| Repeat в Collection | В 0.2.4: переключение без закрытия нативного меню-таблицы | SDK-компиляция и анализ; взаимодействие требует iPhone |
+| Repeat в Player | В 0.2.5: иконка под строкой ползунка/времени справа, Off/One/All; Collection снова UIActionSheet без Repeat | SDK-компиляция и анализ; взаимодействие требует iPhone |
 | Landscape | В 0.2.3: отдельный полноэкранный плеер; в 0.2.4 отложенное закрытие и проверка ориентации | Компиляция и анализ прошли; повороты требуют iPhone |
 | Онлайн MP3 | mbedTLS → локальный HTTP-мост → AVPlayer, Range | Progressive timing, 206/416, seek, expired URL, disconnect/reconnect |
 | Офлайн MP3 | Потоковая запись на диск с ограничением размера | Ошибки диска, cancel, атомарное завершение, воспроизведение |

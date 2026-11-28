@@ -39,7 +39,7 @@ static NSError *ReadError(NSInteger code) {
 }
 static NSString *SearchPhase(id phase) {
     if (![phase isKindOfClass:[NSString class]] || [phase length]>40) return nil;
-    for (NSString *fixed in [NSArray arrayWithObjects:@"ui-submit",@"request-scheduled",@"request-start",@"response-received",@"json-parse-start",@"json-parsed",@"search-completion",@"render-start",@"render-complete",@"request-error",nil])
+    for (NSString *fixed in [NSArray arrayWithObjects:@"ui-submit",@"request-scheduled",@"request-start",@"response-received",@"json-parse-start",@"json-check-passed",@"json-parsed",@"search-completion",@"render-start",@"render-complete",@"request-error",nil])
         if ([fixed isEqualToString:phase]) return fixed;
     return nil;
 }

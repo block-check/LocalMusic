@@ -1,4 +1,4 @@
-# Проверка LocalMusic 0.2.4
+# Проверка LocalMusic 0.2.5
 
 Проверки выполнены в Ubuntu 24.04 x86_64 / Lima. Локальные проверки сами по себе не подтверждают запуск
 на iPhone. Пользователь отдельно подтвердил вход и воспроизведение 0.2.2. Исходный клиент не исполнялся, личные токены не использовались.
@@ -14,10 +14,11 @@
 | Python unittest | 62 теста прошли | ZIP/Mach-O/ObjC metadata, ARM/Thumb, подписи, импорт PNG, ресурсные отчёты; два теста запускают C harness |
 | HTTP rules C harness | 36 проверок прошли | Production Range/request/capability validators |
 | Transport rules C harness | 61 проверка прошла | Production числа, домены, framing и размеры |
-| API contract | 165 проверок прошли | Production API-клиент, JSON/XML/URL/MD5, фикстуры сети |
+| Search parser/model | 133 проверки прошли | Production совместимый decoder и нормализация; Unicode, числа, лимиты, большие фикстуры |
+| API contract | 200 проверок прошли | Production API-клиент, JSON/XML/URL/MD5, фикстуры сети |
 | Credentials contract | 30 проверок прошли | Production Keychain-вызовы с тестовым SecItem backend |
 | Device OAuth | 103 проверки прошли | Production state machine: interval, pending, slowdown, expiry, cancellation; фикстуры учётки |
-| Diagnostics contract | 103 проверки прошли | Ограниченный собственный NSException-отчёт, очистка и безопасное чтение |
+| Diagnostics contract | 105 проверок прошли | Ограниченный собственный NSException-отчёт, очистка и безопасное чтение |
 | Content contract | 113 проверок прошли | Production LRC/TEXT/cover/signature/client, фикстуры сети |
 | Catalog contract | 47 проверок прошли | Production album/artist/playlist/wave normalization |
 | Queue contract | 4811 проверок прошли | Production repeat/shuffle, включая 100 повторных циклов |
@@ -35,7 +36,7 @@ assertions относятся к повторению shuffle. Неподдер�
 
 ## Статический анализ
 
-Все **23 актуальных Objective-C файла** 0.2.4 прошли Clang analyzer против
+Все **24 актуальных Objective-C файла** 0.2.5 прошли Clang analyzer против
 SDK6.1 без диагностик. SHA256 соответствуют исходникам итоговой сборки.
 Результат: `build/analyzer/verified-report.json`; предыдущий отчёт сохранён.
 ARMv7-сборка, CodeDirectory SHA1/SHA256 (191 страниц), собственные Keychain
@@ -170,3 +171,37 @@ PASS. Сетевые proxy/TLS suite повторены отдельно с ра
 прошли до запрета socket, включая Session53/0; суммарная квитанция сохранена
 в `build/releases/LocalMusic-0.2.4.validation.json`. Новая сборка на iPhone
 этим не считается проверенной.
+
+## Итоговая сборка 0.2.5
+
+`build/releases/LocalMusic-0.2.5.ipa`, version 0.2.5 / build 7, 763283 байта.
+SHA256: `08d18e25169efbdf87ea67d29a7cdb73c18f5b2591d117603226d68543a2fe53`.
+ARMv7/iOS6, CodeDirectory SHA1/SHA256 по 191 странице, own Keychain entitlements
+и manifest source SHA проверены. TLS-библиотека и её threading ABI остались
+как в 0.2.4. Статический анализ: 24 актуальных .m; чистые новые результаты
+объединены с неизменёнными файлами 0.2.4 только после совпадения source SHA.
+UI3 и optional-library branch отдельно прошли SDK6.1 -Werror.
+
+Реальный отчёт телефона 0.2.4 остановился после получения 78698 байт и
+json-parse-start. Исправление TLS не устранило Search crash. Для /search
+добавлен собственный bounded decoder и нормализатор; системный NSJSON decode
+там больше не используется. Это замена наблюдаемого проблемного пути, а не
+доказательство дефекта Foundation. Parser133/API200/Catalog47 прошли,
+Diagnostics105 прошли после добавления json-check-passed.
+
+Нативное Collection без Repeat восстановлено; Player/Shuffle используют
+UIBarButtonItemStyleBordered. Строка ползунка/времени заполнена до правого
+отступа, Repeat находится под ней справа, статус lyrics — ниже. Данные
+последнего трека/очереди восстанавливаются на паузе, автоматический push
+Player удалён. Эти взаимодействия собраны и проанализированы, но не исполнены
+локально в UIKit. Поиск и интерфейс новой 0.2.5 ещё требуют проверки телефона.
+
+Connected Search: **133/0, 15 сценариев**, полный выбранный набор прошёл.
+Отчёт `build/search-integration-report.json` скопирован в
+`build/releases/LocalMusic-0.2.5.search-tests.json`; SHA исходников сверены.
+Данные 78698 байт проверены и с Content-Length, и с chunked; отложенные main
+callbacks исполняются после worker pool drain. System JSON decoder вызван
+ноль раз. Есть строгий barrier-тест ответов вне порядка и malformed/UTF8/
+HTTP/API/size/model errors. Host adapters, обнаруженный GNUstep queue startup
+и ограничения описаны в `SEARCH_TESTING.md`: **это не исполнение UIKit UX**.
+Итоговая квитанция: `build/releases/LocalMusic-0.2.5.validation.json`.

@@ -1,4 +1,6 @@
 #import "LMAPIClient.h"
+#import "LMSearchJSON.h"
+#import "LMSearchResults.h"
 #import "LMCredentials.h"
 #import "LMHTTPTransport.h"
 #import "LMTransportRules.h"
@@ -186,7 +188,11 @@ static BOOL LMValidURL(NSURL *url, BOOL authenticated) {
             if (search && !LMSearchJSONWithinLimits(data)) {
                 if (completion) completion(nil, LMError(17, @"The search response is too large, too deeply nested or malformed.")); return;
             }
-            id envelope = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+            BOOL searchJSON = authenticated && [[url path] isEqualToString:@"/search"];
+            NSError *decodeError = nil;
+            if (searchJSON) [LMDiagnosticReport recordSearchPhase:@"json-check-passed" bytes:[data length] items:0];
+            id envelope = searchJSON ? [LMSearchJSON parseData:data error:&decodeError] : [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+            if (decodeError) { if (completion) completion(nil, decodeError); return; }
             if (search) [LMDiagnosticReport recordSearchPhase:@"json-parsed" bytes:[data length] items:0];
             if (![envelope isKindOfClass:[NSDictionary class]]) { if (completion) completion(nil, LMError(6, @"The server returned unsupported JSON.")); return; }
             if ([envelope objectForKey:@"error"]) { if (completion) completion(nil, LMError(7, @"Yandex returned an API error. Check your access permissions and subscription.")); return; }
@@ -297,7 +303,12 @@ static BOOL LMValidURL(NSURL *url, BOOL authenticated) {
         dispatch_async(dispatch_get_main_queue(), ^{ if (completion) completion(nil, LMError(11, @"Enter a search query.")); }); return;
     }
     NSString *apiType = [[NSDictionary dictionaryWithObjectsAndKeys:@"track", @"tracks", @"artist", @"artists", @"album", @"albums", @"playlist", @"playlists", nil] objectForKey:type];
-    [self requestPath:[NSString stringWithFormat:@"/search?text=%@&type=%@&page=0&playlist-in-best=true", LMEscape(text), apiType] completion:completion];
+    [self requestPath:[NSString stringWithFormat:@"/search?text=%@&type=%@&page=0&playlist-in-best=true", LMEscape(text), apiType] completion:^(id result,NSError *error) {
+        if (error) { if (completion) completion(nil,error); return; }
+        NSError *normalizationError=nil;
+        NSDictionary *normalized=[LMSearchResults normalizedResult:result type:type error:&normalizationError];
+        if (completion) completion(normalized,normalizationError);
+    }];
 }
 - (LMAPIRequest *)setTrackID:(NSString *)trackID liked:(BOOL)liked forUserID:(NSString *)userID completion:(LMAPICompletion)completion {
     LMAPIRequest *handle = [[[LMAPIRequest alloc] initWithCompletion:completion] autorelease];

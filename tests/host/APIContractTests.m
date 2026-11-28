@@ -87,10 +87,10 @@ static void TestSearch(void) {
     NSArray *types = [NSArray arrayWithObjects:@"tracks", @"artists", @"albums", @"playlists", nil];
     NSArray *singular = [NSArray arrayWithObjects:@"track", @"artist", @"album", @"playlist", nil];
     for (NSUInteger i = 0; i < [types count]; i++) {
-        Reset(); Envelope([NSDictionary dictionaryWithObject:@"ok" forKey:@"value"]);
+        Reset(); Envelope([NSDictionary dictionaryWithObject:[NSDictionary dictionaryWithObject:[NSArray array] forKey:@"results"] forKey:[types objectAtIndex:i]]);
         __block BOOL called = NO;
         [api searchText:@"тест &x=1/#?" type:[types objectAtIndex:i] completion:^(id result, NSError *error) {
-            called = YES; CHECK(error == nil && [[result objectForKey:@"value"] isEqual:@"ok"], "search result unwrapped");
+            called = YES; CHECK(error == nil && [[[[result objectForKey:[types objectAtIndex:i]] objectForKey:@"results"] class] isSubclassOfClass:[NSArray class]], "search result unwrapped");
         }];
         CHECK(called && [requests count] == 1, "one authenticated search request");
         NSURLRequest *request = [requests lastObject];
@@ -364,6 +364,44 @@ static void TestLikeAndAlbums(void) {
     CHECK(rejected && ![requests count],"album collection UID cannot inject a path");
 }
 
+static void TestSearchProductionPipeline(void) {
+    LMAPIClient *api=[LMAPIClient sharedClient];
+    for(NSString *kind in [NSArray arrayWithObjects:@"tracks",@"artists",@"albums",@"playlists",nil]) {
+        NSMutableArray *rows=[NSMutableArray array];
+        for(int i=1;i<=120;i++) {
+            NSMutableDictionary *row=[NSMutableDictionary dictionaryWithObjectsAndKeys:[NSNumber numberWithInt:i], [kind isEqual:@"playlists"]?@"kind":@"id", [@"Unicode Привет 😀 " stringByPaddingToLength:240 withString:@"é" startingAtIndex:0], [kind isEqual:@"artists"]?@"name":@"title", @"avatars.yandex.net/fixture/%%",@"coverUri",[NSArray arrayWithObject:[NSDictionary dictionaryWithObjectsAndKeys:@42,@"id",@"Artist",@"name",nil]],@"artists",[NSArray arrayWithObject:[NSDictionary dictionaryWithObjectsAndKeys:@43,@"id",@"Album",@"title",nil]],@"albums", @123456,@"durationMs",nil];
+            if([kind isEqual:@"playlists"])[row setObject:[NSDictionary dictionaryWithObject:@99 forKey:@"uid"] forKey:@"owner"];
+            [rows addObject:row];
+        }
+        [rows addObject:[NSNull null]];[rows addObject:[rows objectAtIndex:0]];
+        [rows addObject:[NSDictionary dictionaryWithObjectsAndKeys:@999,@"id",@123,@"title",nil]];
+        NSDictionary *bucket=[NSDictionary dictionaryWithObjectsAndKeys:rows,@"results",@777,@"total",nil];
+        NSDictionary *response=[NSDictionary dictionaryWithObjectsAndKeys:@"fixture",@"text",bucket,kind,nil];
+        Reset();Envelope(response);
+        CHECK([[[fixtures lastObject] objectForKey:@"data"] length]>=78698,"search pipeline fixture is at least phone trace size");
+        __block BOOL complete=NO;
+        [api searchText:@"fixture" type:kind completion:^(id result,NSError *error){
+            id actual=[result objectForKey:kind];NSArray *items=[actual objectForKey:@"results"];
+            CHECK(!error && items.count==120,"request to real compatdecoder and model preserves valid rows, drops malformed and duplicates");
+            CHECK([[actual objectForKey:@"total"] isEqual:@777],"normalizer preserves total without inventing semantics");
+            NSDictionary *first=[items count]?[items objectAtIndex:0]:nil;
+            CHECK([[first objectForKey:[kind isEqual:@"playlists"]?@"kind":@"id"] isEqual:@"1"],"IDs canonicalized in actual API search response");
+            CHECK([[first objectForKey:@"artists"] isKindOfClass:[NSArray class]] && [[first objectForKey:@"coverUri"] isKindOfClass:[NSString class]],"playback and artwork metadata retained");
+            if([kind isEqual:@"playlists"])CHECK([[first objectForKey:@"uid"] isEqual:@"99"],"playlist owner wrapper canonicalized");
+            complete=YES;
+        }];CHECK(complete && requests.count==1,"connected production API search completion");
+        Reset();Envelope([NSDictionary dictionaryWithObjectsAndKeys:@"fixture",@"text",[NSNull null],kind,nil]);complete=NO;
+        [api searchText:@"none" type:kind completion:^(id r,NSError *e){complete=!e && [[[r objectForKey:kind] objectForKey:@"results"] count]==0;}];
+        CHECK(complete,"optional null result bucket is legitimate empty search");
+    }
+    for(id invalid in [NSArray arrayWithObjects:[NSNull null],[NSArray array], [NSDictionary dictionary], [NSDictionary dictionaryWithObject:@42 forKey:@"tracks"], [NSDictionary dictionaryWithObject:[NSDictionary dictionaryWithObject:@42 forKey:@"results"] forKey:@"tracks"],nil]) {
+        Reset();Envelope(invalid);__block BOOL rejected=NO;
+        [api searchText:@"fixture" type:@"tracks" completion:^(id r,NSError *e){rejected=!r && e!=nil;}];CHECK(rejected,"malformed search envelope rejected through actual API completion");
+    }
+    Reset();Raw(@"{\"result\":{\"tracks\":{\"results\":[]},\"text\":\"a\",\"text\":\"b\"}}");__block BOOL rejected=NO;
+    [api searchText:@"fixture" type:@"tracks" completion:^(id r,NSError *e){rejected=!r && [e.domain isEqual:@"LocalMusic.SearchJSON"];}];CHECK(rejected,"duplicate key is rejected by real search decoder, never NSJSONSerialization");
+}
+
 static void TestSearchResourceLimits(void) {
     LMAPIClient *api=[LMAPIClient sharedClient];
     Reset();
@@ -378,19 +416,19 @@ static void TestSearchResourceLimits(void) {
     Reset();[fixtures addObject:[NSDictionary dictionaryWithObject:[deep dataUsingEncoding:NSUTF16LittleEndianStringEncoding] forKey:@"data"]];rejected=NO;
     [api searchText:@"fixture" type:@"tracks" completion:^(id r,NSError *e){rejected=!r && e.code==17;}];
     CHECK(rejected,"nonUTF8 JSON cannot bypass byte-oriented search depth guard");
-    Reset();NSMutableString *allowed=[NSMutableString stringWithString:@"{\"result\":"];
-    for (int i=0;i<63;i++) [allowed appendString:@"["];
+    Reset();NSMutableString *allowed=[NSMutableString stringWithString:@"{\"result\":{\"tracks\":{\"results\":[]},\"extra\":"];
+    for (int i=0;i<62;i++) [allowed appendString:@"["];
     [allowed appendString:@"0"];
-    for (int i=0;i<63;i++) [allowed appendString:@"]"];
-    [allowed appendString:@"}"];Raw(allowed);__block BOOL accepted=NO;
+    for (int i=0;i<62;i++) [allowed appendString:@"]"];
+    [allowed appendString:@"}}"];Raw(allowed);__block BOOL accepted=NO;
     [api searchText:@"fixture" type:@"tracks" completion:^(id r,NSError *e){accepted=r!=nil && !e;}];
     CHECK(accepted,"search JSON nesting exactly64 remains accepted");
     Reset();Envelope([NSDictionary dictionaryWithObject:@"braces [[[{{{ \"quoted\" \\ end" forKey:@"text"]);accepted=NO;
     [api searchText:@"fixture" type:@"tracks" completion:^(id r,NSError *e){accepted=r!=nil && !e;}];
     CHECK(accepted,"quoted braces, escaped quotes and backslashes do not affect JSON depth");
-    NSString *prefix=@"{\"result\":\"",*suffix=@"\"}";
+    NSString *prefix=@"{\"result\":{\"tracks\":{\"results\":[]}}}",*suffix=@"";
     NSUInteger padding=1024*1024-[prefix length]-[suffix length];
-    NSString *limit=[NSString stringWithFormat:@"%@%@%@",prefix,[@"a" stringByPaddingToLength:padding withString:@"a" startingAtIndex:0],suffix];
+    NSString *limit=[NSString stringWithFormat:@"%@%@%@",prefix,[@" " stringByPaddingToLength:padding withString:@" " startingAtIndex:0],suffix];
     Reset();Raw(limit);accepted=NO;
     [api searchText:@"fixture" type:@"tracks" completion:^(id r,NSError *e){accepted=r!=nil && !e;}];
     CHECK(accepted,"search response exactly1MiB remains accepted");
@@ -418,7 +456,7 @@ static void TestCollectionRequests(void) {
 int main(void) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     requests = [[NSMutableArray alloc] init]; fixtures = [[NSMutableArray alloc] init];
-    TestSearch(); TestEnvelopes(); TestMediaOrigins(); TestStreamResolution(); TestHexAndJSONMetadata(); TestMalformedVariants(); TestCollectionRequests(); TestLikedBatchMembership(); TestStreamCancellation(); TestLikeAndAlbums(); TestSearchResourceLimits();
+    TestSearch(); TestEnvelopes(); TestMediaOrigins(); TestStreamResolution(); TestHexAndJSONMetadata(); TestMalformedVariants(); TestCollectionRequests(); TestLikedBatchMembership(); TestStreamCancellation(); TestLikeAndAlbums(); TestSearchResourceLimits(); TestSearchProductionPipeline();
     printf("API contract checks: %d, failures: %d\n", checks, failures);
     [requests release]; [fixtures release]; [pool drain];
     return failures ? 1 : 0;

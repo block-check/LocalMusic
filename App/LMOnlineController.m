@@ -78,13 +78,10 @@ static NSString *LMAccountCaptionText(id value) {
     self.navigationItem.rightBarButtonItem = [[[UIBarButtonItem alloc] initWithTitle:@"Account" style:UIBarButtonItemStyleBordered target:self action:@selector(account)] autorelease];
     self.navigationItem.leftBarButtonItem = [[[UIBarButtonItem alloc] initWithTitle:@"Collection" style:UIBarButtonItemStyleBordered target:self action:@selector(libraryActions)] autorelease];
     _playButton = [[LMVisualAssets playPauseButtonWithTarget:self action:@selector(togglePlay)] retain];
-    _shuffleButton = [[LMVisualAssets shuffleButtonWithTarget:self action:@selector(toggleShuffle)] retain];
+    _shuffleButton = [[UIBarButtonItem alloc] initWithTitle:@"Shuffle" style:UIBarButtonItemStyleBordered target:self action:@selector(toggleShuffle)];
     UIBarButtonItem *previous = [LMVisualAssets buttonWithAsset:@"player_prev" label:@"Previous Track" target:self action:@selector(previous)];
     UIBarButtonItem *next = [LMVisualAssets buttonWithAsset:@"player_next" label:@"Next Track" target:self action:@selector(next)];
-    UIBarButtonItem *space = [[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:NULL] autorelease];
-    UIBarButtonItem *space2 = [[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:NULL] autorelease];
-    UIBarButtonItem *group = [LMVisualAssets transportGroupWithPrevious:previous playPause:_playButton next:next playerTarget:self action:@selector(showNowPlaying) leadingItem:_shuffleButton];
-    self.toolbarItems = [NSArray arrayWithObjects:space, group, space2, nil];
+    self.toolbarItems = [LMVisualAssets transportItemsWithPrevious:previous playPause:_playButton next:next playerTarget:self action:@selector(showNowPlaying) leadingItem:_shuffleButton];
     [self queueOptionsChanged:nil];
     [self.navigationController setToolbarHidden:NO];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(ended:) name:AVPlayerItemDidPlayToEndTimeNotification object:nil];
@@ -108,11 +105,9 @@ static NSString *LMAccountCaptionText(id value) {
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
     [self becomeFirstResponder];
-    if ([self presentRestoredPlayerIfPossible]) return;
     [self maybePresentLandscapePlayer];
 }
 - (void)deviceOrientationChanged:(NSNotification *)notification {
-    if ([self presentRestoredPlayerIfPossible]) return;
     UIDeviceOrientation orientation = [UIDevice currentDevice].orientation;
     if (orientation == UIDeviceOrientationPortrait) _landscapeSuppressed = NO;
     [self maybePresentLandscapePlayer];
@@ -120,7 +115,7 @@ static NSString *LMAccountCaptionText(id value) {
 - (void)maybePresentLandscapePlayer {
     UIDeviceOrientation orientation = [UIDevice currentDevice].orientation;
     if (!UIDeviceOrientationIsLandscape(orientation) || _landscapeSuppressed || _landscapeController ||
-        !_currentTrack || !_player.currentItem || _activeMenu || _collectionMenu ||
+        !_currentTrack || !_player.currentItem || _activeMenu ||
         [UIApplication sharedApplication].applicationState != UIApplicationStateActive) return;
     UINavigationController *navigation = self.navigationController;
     if (self.tabBarController && self.tabBarController.selectedViewController != navigation) return;
@@ -272,7 +267,7 @@ static NSString *LMAccountCaptionText(id value) {
     menu.tag = 100; [self presentMenu:menu];
 }
 - (void)presentMenu:(UIActionSheet *)menu {
-    if (_activeMenu || _collectionMenu) return;
+    if (_activeMenu) return;
     [self.view endEditing:YES];
     _activeMenu = [menu retain];
     UITabBar *tabBar = self.tabBarController.tabBar;
@@ -310,7 +305,7 @@ static NSString *LMAccountCaptionText(id value) {
 }
 - (void)resetAccountState {
     [LMPlaybackSession deleteFromDirectory:[LMPlaybackSession defaultDirectory] error:NULL];
-    _restorePlayerOnAppear = NO; _resumePending = NO; _resumeSeekInFlight = NO; _resumePosition = 0;
+    _resumePending = NO; _resumeSeekInFlight = NO; _resumePosition = 0;
     [_accountCaption release]; _accountCaption = nil;
     [[LMContentClient sharedClient] purgePlayerCache];
     ++_accountGeneration; ++_likeMutationGeneration;
@@ -405,42 +400,11 @@ static NSString *LMAccountCaptionText(id value) {
     }];
 }
 - (void)libraryActions {
-    if (_activeMenu || _collectionMenu || !self.view.window) return;
-    [self dismissKeyboard];
+    UIActionSheet *menu = [[[UIActionSheet alloc] initWithTitle:@"Collection" delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:@"Liked Tracks", @"Liked Albums", @"Playlists", @"My Wave", nil] autorelease];
 #if LM_ENABLE_LOCAL_LIBRARY
-    BOOL offlineEnabled = YES;
-#else
-    BOOL offlineEnabled = NO;
+    [menu addButtonWithTitle:@"Save for Offline"];
 #endif
-    _collectionMenu = [[LMCollectionMenu alloc] initWithFrame:self.view.window.bounds offlineEnabled:offlineEnabled];
-    _collectionMenu.delegate = self;
-    _collectionMenu.repeatMode = [[NSUserDefaults standardUserDefaults] integerForKey:@"repeatMode"];
-    [self.view.window addSubview:_collectionMenu];
-}
-- (void)collectionMenuDidDismiss:(LMCollectionMenu *)menu {
-    if (menu != _collectionMenu) return;
-    _collectionMenu.delegate = nil;
-    [_collectionMenu removeFromSuperview];
-    [_collectionMenu release]; _collectionMenu = nil;
-}
-- (void)collectionMenu:(LMCollectionMenu *)menu didSelectItem:(NSInteger)item {
-    if (menu != _collectionMenu) return;
-    if (item == 4) {
-        NSUserDefaults *settings = [NSUserDefaults standardUserDefaults];
-        NSInteger mode = (menu.repeatMode + 1) % 3;
-        [settings setInteger:mode forKey:@"repeatMode"];
-        menu.repeatMode = mode;
-        [[NSNotificationCenter defaultCenter] postNotificationName:@"LMQueueOptionsChanged" object:self];
-        return;
-    }
-    [self collectionMenuDidDismiss:menu];
-    if (item == 0) [self liked];
-    else if (item == 1) [self likedAlbums];
-    else if (item == 2) [self personalPlaylists];
-    else if (item == 3) [self loadWave];
-#if LM_ENABLE_LOCAL_LIBRARY
-    else if (item == 5) [self downloadCurrent];
-#endif
+    [self presentMenu:menu];
 }
 - (void)actionSheet:(UIActionSheet *)actionSheet didDismissWithButtonIndex:(NSInteger)buttonIndex {
     NSInteger menuTag = actionSheet.tag;
@@ -464,6 +428,13 @@ static NSString *LMAccountCaptionText(id value) {
         }
         return;
     }
+    if (buttonIndex == 0) [self liked];
+    else if (buttonIndex == 1) [self likedAlbums];
+    else if (buttonIndex == 2) [self personalPlaylists];
+    else if (buttonIndex == 3) [self loadWave];
+#if LM_ENABLE_LOCAL_LIBRARY
+    else if (buttonIndex == 4) [self downloadCurrent];
+#endif
 }
 
 - (void)toggleShuffle {
@@ -475,9 +446,9 @@ static NSString *LMAccountCaptionText(id value) {
     NSUserDefaults *settings = [NSUserDefaults standardUserDefaults];
     _playbackQueue.shuffled = [settings boolForKey:@"shuffle"];
     _playbackQueue.repeatMode = (LMRepeatMode)[settings integerForKey:@"repeatMode"];
-    UIButton *button = (UIButton *)_shuffleButton.customView;
-    button.selected = [settings boolForKey:@"shuffle"];
-    button.accessibilityValue = button.selected ? @"On" : @"Off";
+    BOOL shuffled = [settings boolForKey:@"shuffle"];
+    _shuffleButton.tintColor = shuffled ? [UIColor colorWithRed:0.11 green:0.45 blue:0.75 alpha:1] : [UIColor lightGrayColor];
+    _shuffleButton.accessibilityValue = shuffled ? @"On" : @"Off";
     if (!_streamRequest && _player.currentItem.status == AVPlayerItemStatusReadyToPlay) [self showQueueStatus];
 }
 - (void)showQueueStatus {
@@ -624,13 +595,6 @@ static NSString *LMAccountCaptionText(id value) {
     [self savePlaybackSession];
     [self maybePresentLandscapePlayer];
 }
-- (BOOL)presentRestoredPlayerIfPossible {
-    if (!_restorePlayerOnAppear || self.navigationController.topViewController != self ||
-        !self.view.window || self.navigationController.presentedViewController || _activeMenu || _collectionMenu ||
-        [UIApplication sharedApplication].applicationState != UIApplicationStateActive) return NO;
-    _restorePlayerOnAppear = NO;
-    [self showNowPlaying]; return YES;
-}
 - (void)restorePlaybackSession {
     NSDictionary *snapshot = [LMPlaybackSession loadFromDirectory:[LMPlaybackSession defaultDirectory] error:NULL];
     if (!snapshot) return;
@@ -645,7 +609,7 @@ static NSString *LMAccountCaptionText(id value) {
     [_currentTrack release]; _currentTrack = [[tracks objectAtIndex:(NSUInteger)_queueIndex] copy];
     if (!_player) _player = [[AVPlayer alloc] init];
     _resumePosition = [[snapshot objectForKey:@"time"] doubleValue];
-    _resumePending = YES; _restorePlayerOnAppear = YES;
+    _resumePending = YES;
     _playButton.title = @"Play";
     NSUserDefaults *settings = [NSUserDefaults standardUserDefaults];
     [settings setBool:queue.shuffled forKey:@"shuffle"];
@@ -888,7 +852,6 @@ static NSString *LMAccountCaptionText(id value) {
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     if (_ownsOrientationNotifications) [[UIDevice currentDevice] endGeneratingDeviceOrientationNotifications];
-    _collectionMenu.delegate = nil; [_collectionMenu removeFromSuperview]; [_collectionMenu release];
     _landscapeController.controls = nil; [_landscapeController release];
     [self cancelStreamRequest];
     [_likeRequest cancel]; [_likeRequest release]; [_likedTrackIDs release];
