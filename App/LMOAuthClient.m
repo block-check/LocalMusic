@@ -35,6 +35,22 @@
  */
 static NSString *const LMClientID = @"23cabbbdc6cd418abb4b39c32c41195d";
 static NSString *const LMClientCredential = @"53bc75238f0c4d08a118e51fe9203300";
+/* Never omit scope: the compatibility profile also registers unrelated rights.
+ * music:write is needed for liking/unliking, not payment or account changes.
+ * https://www.yandex.ru/dev/id/doc/ru/codes/screen-code-oauth */
+static NSString *const LMMusicScope = @"music:content music:read music:write";
+
+static BOOL LMAuthScopeAllowed(id scope) {
+    /* Yandex documents this response field as optional. If supplied, require
+     * exactly the requested authority before storing the credential. */
+    if (!scope) return YES;
+    if (![scope isKindOfClass:[NSString class]] || [scope length] > 256) return NO;
+    NSMutableSet *actual = [NSMutableSet set];
+    for (NSString *part in [scope componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]])
+        if (part.length) [actual addObject:part];
+    NSSet *expected = [NSSet setWithArray:[LMMusicScope componentsSeparatedByString:@" "]];
+    return [actual isEqualToSet:expected];
+}
 
 static NSError *LMAuthError(NSInteger code, NSString *message) {
     return [NSError errorWithDomain:@"LocalMusic.OAuth" code:code userInfo:
@@ -106,7 +122,7 @@ static BOOL LMStoreExpiry(NSDate *expiry, NSError **error) {
     if (SecRandomCopyBytes(kSecRandomDefault, sizeof(random), random) != errSecSuccess) { [self finish:LMAuthError(1, @"Could not create a device identifier.")]; return; }
     NSMutableString *device = [NSMutableString string];
     for (NSUInteger i = 0; i < sizeof(random); i++) [device appendFormat:@"%02x", random[i]];
-    [self sendPath:@"/device/code" fields:[NSDictionary dictionaryWithObjectsAndKeys:LMClientID, @"client_id", device, @"device_id", @"LocalMusic · iPhone", @"device_name", nil] generation:_generation initial:YES];
+    [self sendPath:@"/device/code" fields:[NSDictionary dictionaryWithObjectsAndKeys:LMClientID, @"client_id", device, @"device_id", @"LocalMusic · iPhone", @"device_name", LMMusicScope, @"scope", nil] generation:_generation initial:YES];
 }
 - (void)sendPath:(NSString *)path fields:(NSDictionary *)fields generation:(NSUInteger)generation initial:(BOOL)initial {
     NSMutableArray *pieces = [NSMutableArray array];
@@ -160,6 +176,9 @@ static BOOL LMStoreExpiry(NSDate *expiry, NSError **error) {
             if (callback) { callback(visible); Block_release(callback); }
             if (_active && generation == _generation) [self schedulePoll];
         } else {
+            if (!LMAuthScopeAllowed([json objectForKey:@"scope"])) {
+                [self finish:LMAuthError(10, @"Yandex returned unexpected access rights. Sign in again.")]; return;
+            }
             id token = [json objectForKey:@"access_token"], type = [json objectForKey:@"token_type"];
             if (!LMAuthString(token, 8192) || ![type isKindOfClass:[NSString class]] || [type caseInsensitiveCompare:@"bearer"] != NSOrderedSame ||
                 !LMAuthSeconds([json objectForKey:@"expires_in"], 10.0 * 366 * 86400, &seconds) ||

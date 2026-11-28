@@ -109,6 +109,8 @@ static void Happy(void) {
     CHECK(requests.count==1 && done==0,"start is nonblocking and creates one request");
     CHECK([[Body(0) objectForKey:@"client_id"] isEqual:@"23cabbbdc6cd418abb4b39c32c41195d"] && ![Body(0) objectForKey:@"client_secret"],"public client ID only for code acquisition");
     CHECK([[Body(0) objectForKey:@"device_id"] length]==32,"random device identifier generated");
+    CHECK([[Body(0) objectForKey:@"scope"] isEqual:@"music:content music:read music:write"],"authorization explicitly requests only music rights, including likes");
+    CHECK(![Body(0) objectForKey:@"optional_scope"] && [Body(0) count]==4,"no optional or unrelated scope can inherit broad profile rights");
     Resolve(0,Code(),200); CHECK(shown==1 && schedules==1,"validated code shown and polling scheduled");
     [client pollNow]; CHECK(requests.count==1,"poll cannot run before server interval");
     Advance(2); [client pollNow]; CHECK(requests.count==2,"poll starts at server interval");
@@ -234,9 +236,25 @@ static void VerificationAliases(void) {
         CHECK(shown==0 && done==1 && schedules==0,"verification URL aliases cannot broaden origin/path policy"); [client release];
     }
 }
+static void ScopeResponses(void) {
+    NSArray *values=[NSArray arrayWithObjects:@"music:content music:read music:write", @"music:write music:content music:read",
+        @"music:content music:read music:write payments:all", @"music:content music:read music:write messenger:music",
+        @"music:content music:read music:write mobile:all", @"music:content music:read", @"", @42, [NSNull null], nil];
+    for(NSUInteger i=0;i<values.count;i++) {
+        Reset(); TestOAuth *client=[[TestOAuth alloc] init]; __block int done=0; __block BOOL failed=NO;
+        [client startWithCode:nil completion:^(NSError *error){done++; failed=error!=nil;}];
+        Resolve(0,Code(),200); Advance(2); [client pollNow];
+        NSMutableDictionary *token=[NSMutableDictionary dictionaryWithDictionary:Token()];
+        [token setObject:[values objectAtIndex:i] forKey:@"scope"]; Resolve(1,token,200);
+        CHECK(done==1 && failed==(i>=2),"returned scope accepts exact music rights and rejects extra/missing/malformed rights");
+        CHECK(writes==(i<2?1:0),"unexpected token authority is rejected before Keychain storage");
+        if(i>=2)CHECK([storedToken isEqual:@"previous-access"] && metadataUpdates==0,"scope failure preserves previous credential and expiration");
+        [client release];
+    }
+}
 int main(void) {
     NSAutoreleasePool *pool=[[NSAutoreleasePool alloc] init]; requests=[[NSMutableArray alloc] init]; pending=[[NSMutableArray alloc] init];
-    Happy(); Cancellation(); Errors(); Policy(); MalformedAndTransport(); RealTimer(); VerificationAliases();
+    Happy(); Cancellation(); Errors(); Policy(); MalformedAndTransport(); RealTimer(); VerificationAliases(); ScopeResponses();
     fprintf(stdout,"OAuthContractTests: %d checks, %d failures\n",checks,failures);
     [pending release]; [requests release]; [clockDate release]; [metadata release]; [storedToken release]; [pool drain]; return failures?1:0;
 }
