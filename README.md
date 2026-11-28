@@ -14,10 +14,10 @@ backend or third-party token service is required.
 directly to Yandex's API/OAuth endpoints and Yandex media CDNs; it does not send
 your authentication token to a project-operated or third-party server.
 
-In contrast, [static analysis of YMusic6 version 1.1.60](https://github.com/kvertizol/YMusic6)
-shows that its track/artist search sends the user's Yandex authentication token
+**Warning**: Static analysis of another popular project [YMusic6](https://github.com/kvertizol/YMusic6)
+shows that it sends user's Yandex authentication token
 in the `Authorization: OAuth ...` header to its own server at
-`https://ymusic6.sixlabs.ru/v1/search`.
+`https://ymusic6.sixlabs.ru/v1/search`. OAuth token may grant access to PaymentsSDK. I strongly recommend **NOT USING YMusic6**.
 
 Choose device-code sign-in and confirm the code on Yandex in a modern browser
 on another device. iOS 6 does not need to run the modern login page. The app
