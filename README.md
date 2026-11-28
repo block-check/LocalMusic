@@ -27,16 +27,9 @@ explicitly requests only:
 music:content music:read music:write
 ```
 
-The write permission supports liking/unliking tracks. PaymentSDK, messaging,
-Disk and unrelated account rights are not requested. Updating the app does not
-narrow an existing token: sign out and sign in again to obtain a scoped token.
-Manual token import retains the permissions of the token supplied.
-
-The access token is stored in the device's private Keychain. It is never sent to
-media CDNs; signed resource requests do not carry account authorization or
-cookies. HTTPS certificate and hostname verification remain enabled. The local
-`127.0.0.1` streaming proxy runs on the phone itself, not on an external server.
-See [authorization details](docs/AUTHORIZATION.md).
+Music write access enables likes; no payment or unrelated account permissions
+are requested. The token stays in the device's Keychain and is never sent to
+media CDNs.
 
 ## Features
 
