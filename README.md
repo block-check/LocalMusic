@@ -11,42 +11,6 @@ backend or third-party token service is required.
 This is an independent project, not an official Yandex application. The API and
 public OAuth compatibility profile are external dependencies that may change.
 
-## Download and install
-
-Current build: **0.2.8** (build 10).
-
-Locally, the versioned IPA is `build/releases/LocalMusic-0.2.8.ipa`.
-Published IPAs belong in the repository's **Releases** section, as attached
-files. GitHub's automatically generated source archives are not installable apps.
-No GitHub release has been published from this checkout yet.
-
-SHA256 of the current IPA:
-
-```text
-b3159fd5394a097334d30436e89b767822830122cace4bfa44dd8a59b44403a8
-```
-
-Installation requires a jailbroken device configured to run ad-hoc signed apps.
-See [device installation and checks](docs/DEVICE_TEST.md). Successful compilation
-and signature checks do not establish installation or playback on every device.
-
-## Features
-
-- Direct search for tracks, artists, albums and playlists.
-- Liked tracks and albums, collection browsing, and artist/album/playlist pages.
-- Progressive MP3 streaming, seek controls, shuffle, repeat and headset controls.
-- My Wave batches append to the queue, preserving previous-track history.
-- Cover artwork, LRC/TEXT lyrics, timed-line highlighting and navigation.
-- Portrait and landscape Player, with artist navigation.
-- Last track, queue and position restore paused without opening Player at startup.
-- Optional local Documents library, excluded from the default build and enabled
-  with `--local-library`.
-
-Full playback requires the appropriate Yandex service entitlement. The client
-uses supported full-track responses rather than substituting previews. See the
-[feature/test matrix](docs/TEST_MATRIX.md) and [user backlog](docs/USER_BACKLOG.md)
-for incomplete features and device feedback.
-
 ## Sign-in and privacy
 
 **No third-party proxy servers or token forwarding.** LocalMusic connects
@@ -77,6 +41,23 @@ media CDNs; signed resource requests do not carry account authorization or
 cookies. HTTPS certificate and hostname verification remain enabled. The local
 `127.0.0.1` streaming proxy runs on the phone itself, not on an external server.
 See [authorization details](docs/AUTHORIZATION.md).
+
+## Features
+
+- Direct search for tracks, artists, albums and playlists.
+- Liked tracks and albums, collection browsing, and artist/album/playlist pages.
+- Progressive MP3 streaming, seek controls, shuffle, repeat and headset controls.
+- My Wave batches append to the queue, preserving previous-track history.
+- Cover artwork, LRC/TEXT lyrics, timed-line highlighting and navigation.
+- Portrait and landscape Player, with artist navigation.
+- Last track, queue and position restore paused without opening Player at startup.
+- Optional local Documents library, excluded from the default build and enabled
+  with `--local-library`.
+
+Full playback requires the appropriate Yandex service entitlement. The client
+uses supported full-track responses rather than substituting previews. See the
+[feature/test matrix](docs/TEST_MATRIX.md) and [user backlog](docs/USER_BACKLOG.md)
+for incomplete features and device feedback.
 
 ## Current status
 
