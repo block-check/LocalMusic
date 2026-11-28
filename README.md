@@ -120,22 +120,6 @@ environment or an ignored, mode 0600 `.env.local`; never commit or paste it into
 issues. The test login requests only `music:content music:read`. See
 [live-test setup and limits](live-tests/README.md).
 
-## Repository and releases
-
-Source, reviewed assets, tests, documentation and [agent instructions](AGENTS.md)
-are tracked. Original IPAs, SDKs, downloaded toolchains, build products, audit
-dumps and credentials are excluded. Release IPAs and checksum/validation files
-are uploaded separately as GitHub Release attachments, not committed to Git.
-
-- [Contributing](CONTRIBUTING.md)
-- [Creating and uploading releases](docs/RELEASING.md)
-- [Release notes for 0.2.8](docs/releases/0.2.8.md)
-- [Original application audit](docs/ORIGINAL_AUDIT.md)
-- [Asset provenance](docs/ASSETS.md)
-
-Some historical research and device-feedback documents are in Russian; the
-application's own interface text and this README are English.
-
 ## License
 
 Original code, tests, tooling and documentation use the [MIT License](LICENSE).
