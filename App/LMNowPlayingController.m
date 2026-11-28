@@ -88,7 +88,7 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
     _positionLabel.textAlignment = NSTextAlignmentCenter;
     _positionLabel.adjustsFontSizeToFitWidth = YES;
     [metadata addSubview:_positionLabel];
-    _repeatButton = [(UIButton *)[LMVisualAssets buttonWithAsset:@"player_repeat_off" label:@"Repeat" target:self action:@selector(toggleRepeat)].customView retain];
+    _repeatButton = [[LMVisualAssets nativeSizeButtonWithAsset:@"player_repeat_off" label:@"Repeat" target:self action:@selector(toggleRepeat)] retain];
     [metadata addSubview:_repeatButton];
     [self updateRepeatButton];
     _lyricsTable = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
@@ -113,6 +113,7 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
     _positionLabel.frame = CGRectMake(width - 52, y + 88, 44, 24);
     _positionLabel.textAlignment = NSTextAlignmentRight;
     _repeatButton.frame = CGRectMake(width - 52, y + 116, 44, 44);
+    [self alignRepeatWithTime];
     _status.frame = CGRectMake(8, y + 164, width - 16, 32);
     CGFloat lyricsY = y + 200;
     UIView *metadata = _lyricsTable.tableHeaderView;
@@ -120,6 +121,11 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
         metadata.frame = CGRectMake(0, 0, width, lyricsY);
         _lyricsTable.tableHeaderView = metadata;
     }
+}
+- (void)alignRepeatWithTime {
+    CGFloat textWidth = MIN(CGRectGetWidth(_positionLabel.bounds), ceil([_positionLabel.text sizeWithFont:_positionLabel.font].width));
+    CGFloat textCenter = CGRectGetMaxX(_positionLabel.frame) - textWidth / 2;
+    [LMVisualAssets alignNativeSizeButton:_repeatButton centerX:textCenter - CGRectGetMinX(_repeatButton.frame)];
 }
 - (void)updateRepeatButton {
     NSInteger mode = [[NSUserDefaults standardUserDefaults] integerForKey:@"repeatMode"];
@@ -251,6 +257,7 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
     if (!_seeking) _position.value = (float)seconds;
     NSInteger whole = MAX(0, (NSInteger)seconds);
     _positionLabel.text = [NSString stringWithFormat:@"%ld:%02ld", (long)(whole / 60), (long)(whole % 60)];
+    [self alignRepeatWithTime];
     NSInteger current = -1;
     for (NSUInteger i = 0; i < [_lines count]; i++) {
         id time = [[_lines objectAtIndex:i] objectForKey:@"time"];

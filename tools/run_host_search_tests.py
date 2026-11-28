@@ -3,6 +3,7 @@
 from pathlib import Path
 import os
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = ROOT / 'toolchain/host'
@@ -27,10 +28,10 @@ def main():
                '-L' + str(HOST / 'usr/lib'), '-L' + str(HOST / 'usr/lib/x86_64-linux-gnu'),
                str(ROOT / 'App/LMSearchJSON.m'), str(ROOT / 'App/LMSearchResults.m'),
                str(ROOT / 'tests/host/SearchJSONContractTests.m'),
-               '-lBlocksRuntime', '-lgnustep-base', '-lobjc', '-l:libcrypto.so.3',
+               '-Wl,--wrap=newlocale', '-lBlocksRuntime', '-lgnustep-base', '-lobjc', '-l:libcrypto.so.3',
                '-o', str(output)]
     subprocess.run(command, env=host_env, check=True)
-    subprocess.run([str(output)], env=host_env, check=True)
+    subprocess.run([str(output), *sys.argv[1:]], env=host_env, check=True)
 
 
 if __name__ == '__main__':

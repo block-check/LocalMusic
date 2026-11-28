@@ -1,16 +1,32 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE 1
+#endif
 #import <Foundation/Foundation.h>
 #import "LMSearchJSON.h"
 #import "LMSearchResults.h"
 #include <math.h>
 #include <stdio.h>
+#include <locale.h>
+#ifndef __APPLE__
+static BOOL failLocaleOnce;
+extern locale_t __real_newlocale(int mask,const char *name,locale_t base);
+locale_t __wrap_newlocale(int mask,const char *name,locale_t base){if(failLocaleOnce){failLocaleOnce=NO;return (locale_t)0;}return __real_newlocale(mask,name,base);}
+#endif
+@interface ThrowingSearchData : NSData @end
+@implementation ThrowingSearchData
+- (id)init{return self;}
+- (NSUInteger)length{return 1;}
+- (const void *)bytes{[NSException raise:NSInvalidArgumentException format:@"SENSITIVE-FIXTURE-MUST-NOT-APPEAR"];return NULL;}
+@end
 static int checks,failures;
 #define CHECK(x,msg) do{checks++;if(!(x)){failures++;fprintf(stderr,"FAIL %s line%d\n",msg,__LINE__);}}while(0)
 static id Decode(NSString *text){return [LMSearchJSON parseData:[text dataUsingEncoding:NSUTF8StringEncoding] error:NULL];}
 static void TestSyntax(void){
     NSArray *valid=[NSArray arrayWithObjects:@"{}",@"[]",@"null",@"true",@"false",@"\"\"",@"0",@"-0",@"-1",@"1.25",@"1e2",@"-2.5E-2",@"[{},[],true,false,null,1,\"x\"]",@" { \"a\" : [1,2] } \n",nil];
     for(NSString *s in valid)CHECK(Decode(s)!=nil,"valid strict JSON");
-    NSArray *bad=[NSArray arrayWithObjects:@"",@" ",@"{",@"[",@"[1,]",@"{\"a\":1,}",@"{\"a\" 1}",@"{a:1}",@"[1 2]",@"truefalse",@"null x",@"01",@"-01",@"+1",@".1",@"1.",@"1e",@"1e+",@"--1",@"NaN",@"Infinity",@"\"unterminated",@"\"\\x\"",@"\"line\nfeed\"",@"{\"a\":1,\"a\":2}",@"{\"a\":1,\"\\u0061\":2}",nil];
+    NSArray *bad=[NSArray arrayWithObjects:@"",@" ",@"{",@"[",@"[1,]",@"{\"a\":1,}",@"{\"a\" 1}",@"{a:1}",@"[1 2]",@"truefalse",@"null x",@"01",@"-01",@"+1",@".1",@"1.",@"1e",@"1e+",@"--1",@"NaN",@"Infinity",@"\"unterminated",@"\"\\x\"",@"\"line\nfeed\"",nil];
     for(NSString *s in bad)CHECK(Decode(s)==nil,"malformed JSON rejects");
+    CHECK([[Decode(@"{\"a\":1,\"a\":2}") objectForKey:@"a"] integerValue]==2 && [[Decode(@"{\"a\":1,\"\\u0061\":2}") objectForKey:@"a"] integerValue]==2,"duplicate and escaped-equivalent keys use last member");
     CHECK([[Decode(@"18446744073709551615") stringValue] isEqual:@"18446744073709551615"],"uint64 max exact");
     CHECK([[Decode(@"-9223372036854775808") stringValue] isEqual:@"-9223372036854775808"],"int64 min exact");
     CHECK(Decode(@"18446744073709551616")==nil && Decode(@"-9223372036854775809")==nil,"overflow integers rejected rather than rounded");
@@ -54,9 +70,33 @@ static void TestModelAndLargeFixture(void){
         NSDictionary *empty=[NSDictionary dictionaryWithObject:@"fixture" forKey:@"text"];
         CHECK([[[[LMSearchResults normalizedResult:empty type:kind error:NULL] objectForKey:kind] objectForKey:@"results"] count]==0,"legitimate absent optional bucket normalizes empty");
     }
+    NSDictionary *duplicateAlbums=Decode(@"{\"result\":{\"tracks\":{\"results\":[{\"id\":1,\"title\":\"Fixture\",\"albums\":[{\"id\":10,\"title\":\"Early\"}],\"albums\":[{\"id\":20,\"title\":\"Final\",\"coverUri\":\"avatars.yandex.net/fixture/%%\"}]}]}}}");
+    NSDictionary *duplicateModel=[LMSearchResults normalizedResult:[duplicateAlbums objectForKey:@"result"] type:@"tracks" error:NULL];
+    NSDictionary *track=[[[duplicateModel objectForKey:@"tracks"] objectForKey:@"results"] objectAtIndex:0];
+    CHECK([[[[track objectForKey:@"albums"] objectAtIndex:0] objectForKey:@"id"] intValue]==20,"actual provider duplicate albums keeps final playable metadata");
+    NSMutableString *duplicates=[NSMutableString stringWithString:@"{"];for(int i=0;i<8193;i++){if(i)[duplicates appendString:@","];[duplicates appendString:@"\"x\":0"];}[duplicates appendString:@"}"];
+    CHECK(Decode(duplicates)==nil,"duplicate members still count toward entry limit");
     NSDictionary *artist=[NSDictionary dictionaryWithObjectsAndKeys:@2,@"id",@"Artist",@"name",nil];
     NSArray *raw=[NSArray arrayWithObjects:artist,[NSNull null],[NSDictionary dictionaryWithObjectsAndKeys:@3,@"id",@42,@"name",nil],artist,nil];
     NSDictionary *result=[NSDictionary dictionaryWithObject:[NSDictionary dictionaryWithObject:raw forKey:@"results"] forKey:@"artists"];
     normalized=[LMSearchResults normalizedResult:result type:@"artists" error:NULL];CHECK([[[normalized objectForKey:@"artists"] objectForKey:@"results"] count]==1,"malformed/double result rows filtered by real model");
 }
-int main(void){NSAutoreleasePool *pool=[NSAutoreleasePool new];TestSyntax();TestUnicode();TestLimits();TestModelAndLargeFixture();printf("Search parser/model checks: %d, failures: %d\n",checks,failures);[pool drain];return failures?1:0;}
+static void TestSafeFailures(void){
+    NSDictionary *cases=[NSDictionary dictionaryWithObjectsAndKeys:@"invalid-syntax",@"{",@"integer-range",@"18446744073709551616",@"float-range",@"1e9999",@"invalid-unicode",@"\"\\ud800\"",nil];
+    for(NSString *json in cases){
+        NSError *error=nil;id result=[LMSearchJSON parseData:[json dataUsingEncoding:NSUTF8StringEncoding] error:&error];
+        CHECK(!result && [[error.userInfo objectForKey:@"reason"] isEqual:[cases objectForKey:json]],"precise reason is allowlisted, not response content");
+        CHECK([error.userInfo objectForKey:@"offset"] && [error.userInfo objectForKey:@"tokens"] && [error.userInfo objectForKey:@"containers"] && [error.userInfo objectForKey:@"decodedUnits"],"safe diagnostic counters present");
+        CHECK([error.localizedDescription rangeOfString:@"byte "].location!=NSNotFound && error.localizedDescription.length<256,"precise bounded error visible on phone");
+    }
+    NSError *error=nil;
+    CHECK([LMSearchJSON parseData:[[[ThrowingSearchData alloc] init] autorelease] error:&error]==nil && error.code==6 && [[error.userInfo objectForKey:@"reason"] isEqual:@"foundation-invalid-argument"],"Foundation exception classified without exception reason");
+    CHECK([error.localizedDescription rangeOfString:@"SENSITIVE"].location==NSNotFound,"exception reason never logged");
+#ifndef __APPLE__
+    failLocaleOnce=YES;error=nil;
+    CHECK([LMSearchJSON parseData:[@"{}" dataUsingEncoding:NSUTF8StringEncoding] error:&error]==nil && error.code==5 && [[error.userInfo objectForKey:@"reason"] isEqual:@"locale-init"],"C locale initialization failure distinguished from numeric range");
+#endif
+    CHECK([Decode(@"{}") count]==0 && [Decode(@"[]") count]==0,"empty containers remain valid after failure paths");
+    CHECK([[Decode(@"4294967295") stringValue] isEqual:@"4294967295"] && [[Decode(@"18446744073709551615") stringValue] isEqual:@"18446744073709551615"],"32bit and64bit unsigned NSNumber initialization semantics");
+}
+int main(int argc,const char **argv){NSAutoreleasePool *pool=[NSAutoreleasePool new];TestSyntax();TestUnicode();TestLimits();TestModelAndLargeFixture();TestSafeFailures();if(argc>1){NSData *data=[NSData dataWithContentsOfFile:[NSString stringWithUTF8String:argv[1]]];NSError *error=nil;NSDictionary *decoded=[LMSearchJSON parseData:data error:&error];fprintf(stdout,"External fixture bytes=%lu parser=%s\n",(unsigned long)data.length,decoded?"OK":[error.localizedDescription UTF8String]);NSDictionary *model=decoded?[LMSearchResults normalizedResult:[decoded objectForKey:@"result"] type:@"tracks" error:&error]:nil;fprintf(stdout,"External fixture model=%s rows=%lu\n",model?"OK":[error.localizedDescription UTF8String],(unsigned long)[[[model objectForKey:@"tracks"] objectForKey:@"results"] count]);CHECK(decoded && model,"exact externally supplied fixture decodes and normalizes");}printf("Search parser/model checks: %d, failures: %d\n",checks,failures);[pool drain];return failures?1:0;}

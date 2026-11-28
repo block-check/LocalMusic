@@ -65,7 +65,7 @@ static NSData *StreamInfo(BOOL direct) {
     }
     NSDictionary *fixture = [[[fixtures objectAtIndex:0] retain] autorelease];
     [fixtures removeObjectAtIndex:0];
-    completion([fixture objectForKey:@"data"], nil, [fixture objectForKey:@"error"]);
+    completion([fixture objectForKey:@"data"], [fixture objectForKey:@"response"], [fixture objectForKey:@"error"]);
     return nil;
 }
 + (NSOperation *)downloadURL:(NSURL *)url toPath:(NSString *)path completion:(LMHTTPCompletion)completion { return nil; }
@@ -364,6 +364,35 @@ static void TestLikeAndAlbums(void) {
     CHECK(rejected && ![requests count],"album collection UID cannot inject a path");
 }
 
+static void SearchResponseFixture(NSString *body,NSString *mime) {
+    NSDictionary *headers=mime?[NSDictionary dictionaryWithObject:mime forKey:@"cOnTeNt-TyPe"]:[NSDictionary dictionary];
+    NSHTTPURLResponse *response=[[[NSHTTPURLResponse alloc] initWithURL:[NSURL URLWithString:@"https://api.music.yandex.net/search"] statusCode:200 HTTPVersion:@"HTTP/1.1" headerFields:headers] autorelease];
+    [fixtures addObject:[NSDictionary dictionaryWithObjectsAndKeys:[body dataUsingEncoding:NSUTF8StringEncoding],@"data",response,@"response",nil]];
+}
+static void TestSearchResponseClassification(void) {
+    NSString *valid=@"{\"result\":{\"text\":\"fixture\",\"tracks\":{\"results\":[]}}}";
+    for(id mime in [NSArray arrayWithObjects:[NSNull null],@"application/json; charset=UTF-8",@"Application/Problem+JSON",@"application/octet-stream",nil]) {
+        Reset();SearchResponseFixture([@" \r\n\t" stringByAppendingString:valid],mime==[NSNull null]?nil:mime);__block BOOL accepted=NO;
+        [[LMAPIClient sharedClient] searchText:@"fixture" type:@"tracks" completion:^(id r,NSError *e){accepted=r!=nil && !e;}];
+        CHECK(accepted,"JSON declared, generic or missing content type accepts object prefix after whitespace");
+    }
+    NSString *html=[@"<!doctype html><html>SENSITIVE-ERROR-CONTENT" stringByPaddingToLength:78698 withString:@"x" startingAtIndex:0];
+    NSArray *bodies=[NSArray arrayWithObjects:html,html,@"temporarily unavailable",valid,@"",nil];
+    NSArray *mimes=[NSArray arrayWithObjects:@"text/html",@"application/json",@"text/plain",@"text/plain",@"application/json",nil];
+    for(NSUInteger i=0;i<bodies.count;i++) {
+        Reset();SearchResponseFixture([bodies objectAtIndex:i],[mimes objectAtIndex:i]);__block BOOL rejected=NO;
+        [[LMAPIClient sharedClient] searchText:@"fixture" type:@"tracks" completion:^(id r,NSError *e){
+            rejected=!r && e.code==18 && [e.domain isEqual:@"LocalMusic.API"];
+            CHECK([[e.userInfo objectForKey:@"httpStatus"] integerValue]==200 && [e.userInfo objectForKey:@"contentType"] && [e.userInfo objectForKey:@"format"],"HTTP200 nonJSON has safe status MIME format diagnostics");
+            CHECK([e.localizedDescription rangeOfString:@"SENSITIVE"].location==NSNotFound,"nonJSON error never reflects response content");
+        }];CHECK(rejected,"HTML plain text empty and mislabeled HTML rejected before decoding");
+    }
+    Reset();SearchResponseFixture(@"{\"error\":{\"name\":\"BadRequest\"}}",@"application/json");__block BOOL existing=NO;
+    [[LMAPIClient sharedClient] searchText:@"fixture" type:@"tracks" completion:^(id r,NSError *e){existing=!r && e.code==7;}];CHECK(existing,"validJSON APIerror remains existing API classification");
+    Reset();SearchResponseFixture([@"\ufeff" stringByAppendingString:html],@"application/octet-stream");__block BOOL rejected=NO;
+    [[LMAPIClient sharedClient] searchText:@"fixture" type:@"tracks" completion:^(id r,NSError *e){rejected=!r && e.code==18 && [[e.userInfo objectForKey:@"format"] isEqual:@"HTML/XML"];}];CHECK(rejected,"UTF8BOM prefix classified without exposing content");
+}
+
 static void TestSearchProductionPipeline(void) {
     LMAPIClient *api=[LMAPIClient sharedClient];
     for(NSString *kind in [NSArray arrayWithObjects:@"tracks",@"artists",@"albums",@"playlists",nil]) {
@@ -399,7 +428,7 @@ static void TestSearchProductionPipeline(void) {
         [api searchText:@"fixture" type:@"tracks" completion:^(id r,NSError *e){rejected=!r && e!=nil;}];CHECK(rejected,"malformed search envelope rejected through actual API completion");
     }
     Reset();Raw(@"{\"result\":{\"tracks\":{\"results\":[]},\"text\":\"a\",\"text\":\"b\"}}");__block BOOL rejected=NO;
-    [api searchText:@"fixture" type:@"tracks" completion:^(id r,NSError *e){rejected=!r && [e.domain isEqual:@"LocalMusic.SearchJSON"];}];CHECK(rejected,"duplicate key is rejected by real search decoder, never NSJSONSerialization");
+    [api searchText:@"fixture" type:@"tracks" completion:^(id r,NSError *e){rejected=!e && [[r objectForKey:@"text"] isEqual:@"b"];}];CHECK(rejected,"duplicate provider members decode last-member-wins through actual search API");
 }
 
 static void TestSearchResourceLimits(void) {
@@ -456,7 +485,7 @@ static void TestCollectionRequests(void) {
 int main(void) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     requests = [[NSMutableArray alloc] init]; fixtures = [[NSMutableArray alloc] init];
-    TestSearch(); TestEnvelopes(); TestMediaOrigins(); TestStreamResolution(); TestHexAndJSONMetadata(); TestMalformedVariants(); TestCollectionRequests(); TestLikedBatchMembership(); TestStreamCancellation(); TestLikeAndAlbums(); TestSearchResourceLimits(); TestSearchProductionPipeline();
+    TestSearch(); TestEnvelopes(); TestMediaOrigins(); TestStreamResolution(); TestHexAndJSONMetadata(); TestMalformedVariants(); TestCollectionRequests(); TestLikedBatchMembership(); TestStreamCancellation(); TestLikeAndAlbums(); TestSearchResourceLimits(); TestSearchProductionPipeline(); TestSearchResponseClassification();
     printf("API contract checks: %d, failures: %d\n", checks, failures);
     [requests release]; [fixtures release]; [pool drain];
     return failures ? 1 : 0;

@@ -14,6 +14,37 @@ static NSError *LMError(NSInteger code, NSString *message) {
         [NSDictionary dictionaryWithObject:message forKey:NSLocalizedDescriptionKey]];
 }
 
+/* Search-only response classification. Never include response text or header
+ * parameters in an error: the visible evidence is a bounded MIME token and
+ * format category, status and numeric byte count. */
+static NSError *LMSearchResponseError(NSData *data, NSHTTPURLResponse *response) {
+    NSString *mime=nil;
+    for(id key in [response allHeaderFields]) {
+        if([key isKindOfClass:[NSString class]] && [key caseInsensitiveCompare:@"Content-Type"]==NSOrderedSame) {
+            id value=[[response allHeaderFields] objectForKey:key];
+            if([value isKindOfClass:[NSString class]])mime=[[[value componentsSeparatedByString:@";"] objectAtIndex:0] lowercaseString];
+            break;
+        }
+    }
+    mime=[mime stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if(mime.length>80)mime=@"invalid";
+    for(NSUInteger i=0;i<mime.length;i++) {
+        unichar c=[mime characterAtIndex:i];
+        if(!((c>='a'&&c<='z') || (c>='0'&&c<='9') || c=='/' || c=='+' || c=='-' || c=='.' || c=='_' || c=='!')) {mime=@"invalid";break;}
+    }
+    const unsigned char *bytes=[data bytes];NSUInteger size=[data length],at=0;
+    if(size>=3 && bytes[0]==0xef && bytes[1]==0xbb && bytes[2]==0xbf)at=3;
+    while(at<size && (bytes[at]==' ' || bytes[at]=='\r' || bytes[at]=='\n' || bytes[at]=='\t'))at++;
+    BOOL prefix=at<size && (bytes[at]=='{' || bytes[at]=='[');
+    NSString *format=at==size?@"empty":prefix?@"JSON":bytes[at]=='<'?@"HTML/XML":@"other";
+    BOOL declared=[mime isEqual:@"application/json"] || ([mime hasPrefix:@"application/"] && [mime hasSuffix:@"+json"]);
+    BOOL generic=!mime.length || [mime isEqual:@"application/octet-stream"];
+    if(prefix && (declared || generic))return nil;
+    NSString *visibleMime=mime.length?mime:@"missing";
+    NSString *message=[NSString stringWithFormat:@"Search returned a non-JSON response (HTTP %ld, Content-Type %@, format %@).",(long)[response statusCode],visibleMime,format];
+    return [NSError errorWithDomain:@"LocalMusic.API" code:18 userInfo:[NSDictionary dictionaryWithObjectsAndKeys:message,NSLocalizedDescriptionKey,visibleMime,@"contentType",format,@"format",[NSNumber numberWithInteger:[response statusCode]],@"httpStatus",[NSNumber numberWithUnsignedInteger:size],@"bytes",nil]];
+}
+
 static NSString *LMEscape(NSString *value) {
     if (![value isKindOfClass:[NSString class]]) return @"";
     NSData *data = [value dataUsingEncoding:NSUTF8StringEncoding];
@@ -178,12 +209,12 @@ static BOOL LMValidURL(NSURL *url, BOOL authenticated) {
          * resolution composites get the bounded reserved transport queue. */
         if ([handle isPlayback]) [NSURLProtocol setProperty:[NSNumber numberWithBool:YES] forKey:@"LocalMusic.PlaybackPreparation" inRequest:request];
         NSOperation *operation = [LMHTTPTransport sendRequest:request completion:^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
-            (void)response;
             if (![handle completeStage:stage]) return;
             if (search) [LMDiagnosticReport recordSearchPhase:@"response-received" bytes:[data length] items:0];
             if (error && search) [LMDiagnosticReport recordSearchPhase:@"request-error" bytes:[data length] items:0];
             if (error) { if (completion) completion(nil, error); return; }
             if (!json) { if (completion) completion(data, nil); return; }
+            if (search) { NSError *formatError=LMSearchResponseError(data,response); if (formatError) { if(completion)completion(nil,formatError); return; } }
             if (search) [LMDiagnosticReport recordSearchPhase:@"json-parse-start" bytes:[data length] items:0];
             if (search && !LMSearchJSONWithinLimits(data)) {
                 if (completion) completion(nil, LMError(17, @"The search response is too large, too deeply nested or malformed.")); return;

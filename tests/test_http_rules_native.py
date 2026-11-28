@@ -25,6 +25,11 @@ class NativeHTTPRulesTests(unittest.TestCase):
     def test_landscape_close_during_presentation_and_repeated_sessions(self):
         self.run_harness('LMLandscapeState.c', 'landscape_state.c', 'landscape lifecycle assertions passed')
 
+    @unittest.skipUnless(all((BIN / name).is_file() for name in ('clang', 'llvm-link', 'lli')),
+                         'bootstrap toolchain to execute small icon placement')
+    def test_repeat_native_pixels_and_elapsed_time_alignment(self):
+        self.run_harness('LMIconLayout.c', 'icon_layout.c', 'native icon layout assertions passed')
+
     def run_harness(self, production, harness, success):
         with tempfile.TemporaryDirectory(prefix='localmusic-rules-') as directory:
             directory = Path(directory)

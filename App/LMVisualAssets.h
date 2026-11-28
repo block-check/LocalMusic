@@ -2,6 +2,8 @@
 
 @interface LMVisualAssets : NSObject
 + (UIImage *)image:(NSString *)name;
++ (UIButton *)nativeSizeButtonWithAsset:(NSString *)name label:(NSString *)label target:(id)target action:(SEL)action;
++ (void)alignNativeSizeButton:(UIButton *)button centerX:(CGFloat)centerX;
 + (UIBarButtonItem *)buttonWithAsset:(NSString *)name label:(NSString *)label target:(id)target action:(SEL)action;
 + (UIBarButtonItem *)playPauseButtonWithTarget:(id)target action:(SEL)action;
 + (UIBarButtonItem *)shuffleButtonWithTarget:(id)target action:(SEL)action;

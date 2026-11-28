@@ -96,14 +96,18 @@ class SearchFixture:
                 elif query == 'malformed': body = b'{"result":{"tracks":'
                 elif query == 'bad-utf8': body = b'{"result":{"tracks":{"results":[],"x":"\xff"}}}'
                 elif query == 'duplicate': body = b'{"result":{},"result":{}}'
+                elif query in ['html', 'html-mislabeled', 'html-missing-mime']: body = b'<!doctype html><html><title>Local fixture</title></html>'
+                elif query == 'duplicate-albums': body = self.body(query, kind).replace(b'"albums":[', b'"albums":[{"id":999,"title":"obsolete first member"}],"albums":[', 1)
                 elif query == 'wrong-items': body = b'{"result":{"tracks":{"results":{"bad":1}}}}'
                 else: body = self.body(query, kind)
+                mime = b'text/html' if query == 'html' else (b'text/plain' if query == 'plain-json' else (b'application/octet-stream' if query == 'octet-json' else b'application/json'))
+                content_type = b'' if query in ['missing-mime', 'html-missing-mime'] else b'Content-Type: ' + mime + b'\r\n'
                 if query == 'chunked':
                     secured.sendall(b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n')
                     for start in range(0, len(body), 4093):
                         chunk = body[start:start+4093]; secured.sendall(('%x\r\n' % len(chunk)).encode() + chunk + b'\r\n')
                     secured.sendall(b'0\r\n\r\n')
-                else: secured.sendall(b'HTTP/1.1 ' + status + b'\r\nContent-Type: application/json\r\nContent-Length: ' + str(len(body)).encode() + b'\r\n\r\n' + body)
+                else: secured.sendall(b'HTTP/1.1 ' + status + b'\r\n' + content_type + b'Content-Length: ' + str(len(body)).encode() + b'\r\n\r\n' + body)
         except (ssl.SSLError, ConnectionError, OSError):
             pass  # Deliberate early rejection/cancel can close a local test socket.
         except Exception as error:
@@ -123,8 +127,8 @@ def main():
         directory = Path(name); fixture_module.certificates(directory); fixture = SearchFixture(directory)
         env.update(LMTEST_CA=str(directory / 'ca.pem'), LMTEST_PORT=str(fixture.port), LMTEST_DOCUMENTS=str(directory), LMTEST_FAST_ACK=str(directory / 'fast-ack'))
         try:
-            cases = [('large', 'tracks', 100), ('chunked', 'tracks', 100), ('utf8 Русский & + /?🎵', 'tracks', 1), ('utf8', 'artists', 1), ('utf8', 'albums', 1), ('utf8', 'playlists', 1), ('empty', 'tracks', 0), ('slow', 'tracks', 1)]
-            cases += [(query, 'tracks', None) for query in ['http-error', 'api-error', 'malformed', 'bad-utf8', 'duplicate', 'oversized', 'wrong-items']]
+            cases = [('large', 'tracks', 100), ('chunked', 'tracks', 100), ('utf8 Русский & + /?🎵', 'tracks', 1), ('utf8', 'artists', 1), ('utf8', 'albums', 1), ('utf8', 'playlists', 1), ('empty', 'tracks', 0), ('slow', 'tracks', 1), ('duplicate-albums', 'tracks', 1), ('missing-mime', 'tracks', 1), ('octet-json', 'tracks', 1)]
+            cases += [(query, 'tracks', None) for query in ['http-error', 'api-error', 'malformed', 'bad-utf8', 'duplicate', 'oversized', 'wrong-items', 'html', 'html-mislabeled', 'plain-json', 'html-missing-mime']]
             if os.environ.get('LMSEARCH_ONLY_CASE'): cases = [case for case in cases if case[0] == os.environ['LMSEARCH_ONLY_CASE']]
             for query, kind, count in cases:
                 completed = subprocess.run([str(output), query, kind], env=env, check=True, capture_output=True, text=True, timeout=30)
@@ -142,6 +146,9 @@ def main():
                     check(report['errorCode'] == 0 and report['itemsArray'] and report['itemsCount'] == count, query + ': actual normalized model count')
                     if count:
                         check(report['firstTitle'] == 'Русский 🎵 café "quoted" \n slash/ backslash\\ 😀', query + ': UTF8/escapes survive complete path')
+                if query == 'duplicate-albums': check(report['firstAlbumID'] == '2', 'repeated albums field preserves final member through TLS/parser/API/model')
+                if query == 'duplicate': check(report['errorDomain'] == 'LocalMusic.SearchResults', 'duplicate root result is decoded last-wins then rejected for missing model shape')
+                if query in ['html', 'html-mislabeled', 'plain-json', 'html-missing-mime']: check(report['errorCode'] == 18, 'actual Search MIME/prefix gate rejects non-JSON response')
                 if query == 'slow':
                     check(report['hostQueueWarmupPassed'] and report['productionQueueLimit'] == 2, 'host compatibility warmup restores actual production queue limit')
                     check(report['newerRequestCompletedFirst'], 'distinct asynchronous requests complete independently out of order')

@@ -205,3 +205,32 @@ callbacks исполняются после worker pool drain. System JSON decod
 HTTP/API/size/model errors. Host adapters, обнаруженный GNUstep queue startup
 и ограничения описаны в `SEARCH_TESTING.md`: **это не исполнение UIKit UX**.
 Итоговая квитанция: `build/releases/LocalMusic-0.2.5.validation.json`.
+
+## Итоговая сборка 0.2.6
+
+IPA: `build/releases/LocalMusic-0.2.6.ipa`, version 0.2.6 / build 8,
+767461 байт. SHA256:
+`5a4f52cb2d9ae15170f0a384f97bd4ee2f65066d919c079a5429838566504250`.
+Проверены source SHA, ARMv7/iOS6, подпись CodeDirectory SHA1/SHA256
+(191 страниц) и own Keychain entitlements. 24 актуальных Objective-C source SHA
+совпадают с чистыми analyzer records; изменённые файлы проверены заново.
+
+Repeat: оригинальные 21×16/20×16 и Retina-ресурсы не растягиваются; размещение
+привязано к пикселям, центр — к фактической ширине текста времени, hit area44×44.
+Production C placement проверен для размеров/скейлов/разной длины времени,
+границ и invalid inputs. Python63 PASS; UI SDK6.1 -Werror PASS.
+
+Настоящие запросы Search/account из Lima прошли через production mbedTLS,
+реальные DNS:443/SNI с точным App/cacert.pem, без OAuth или test CA. Search:
+HTTP200 JSON76937bytes. В нём20 повторных albums; strict duplicate policy
+воспроизвела ошибку нового парсера. Last-member-wins исправил этот отказ;
+точный сохранённый ответ теперь даёт20треков. Это не доказательство причины
+прежнего native crash. API221/0, parser151/0 или152/0 с этим настоящим ответом.
+Дополнительно есть проверка HTTP/MIME/prefix и подробные безопасные причины decode.
+
+Connected Search198/0,22сценария: валидные дубли albums и MIME/HTML/text/JSON
+проверены через настоящий local TLS, queued main callbacks и worker pool drain.
+Live CA SHA256427c064216761a1e72a8b30f0d954d08cb6e4435a82091fb865afd20c8497285
+совпадает с CA внутри итогового IPA0.2.6. Auth/login и UIKit/нажатия на iPhone
+этими тестами не проверены. Отчёты: `LIVE_API_CHECK.md`, `SEARCH_TESTING.md`,
+`SEARCH_COMPATIBILITY.md` и `build/releases/LocalMusic-0.2.6.validation.json`.

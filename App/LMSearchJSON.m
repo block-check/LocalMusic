@@ -17,9 +17,17 @@ typedef struct {
     const unsigned char *bytes;
     NSUInteger size, position, depth, tokens, containers, units;
     NSInteger failure;
+    const char *detail;
+    NSUInteger exceptionKind;
     locale_t locale;
 } LMJSON;
-static void Fail(LMJSON *p, NSInteger code) { if (!p->failure) p->failure=code; }
+static void FailReason(LMJSON *p, NSInteger code, const char *detail) {
+    if (!p->failure) { p->failure=code; p->detail=detail; }
+}
+static void Fail(LMJSON *p, NSInteger code) {
+    const char *reason=code==1?"input-limit":code==2?"invalid-syntax":code==3?"resource-limit":code==4?"invalid-unicode":code==5?"number-range":"foundation-exception";
+    FailReason(p,code,reason);
+}
 static void Space(LMJSON *p) {
     while (p->position<p->size) {
         unsigned char c=p->bytes[p->position];
@@ -27,7 +35,7 @@ static void Space(LMJSON *p) {
         p->position++;
     }
 }
-static BOOL Token(LMJSON *p) { if (++p->tokens>32768) { Fail(p,3);return NO; } return YES; }
+static BOOL Token(LMJSON *p) { if (++p->tokens>32768) { FailReason(p,3,"token-limit");return NO; } return YES; }
 static int Hex(unsigned char c) {
     if(c>='0'&&c<='9') return c-'0'; if(c>='a'&&c<='f') return c-'a'+10; if(c>='A'&&c<='F') return c-'A'+10;return -1;
 }
@@ -38,11 +46,12 @@ static BOOL Hex4(LMJSON *p,uint32_t *value) {
 }
 static BOOL Append(LMJSON *p,unichar **buffer,NSUInteger *length,NSUInteger *capacity,uint32_t scalar) {
     NSUInteger count=scalar>0xffff ? 2:1;
-    if(*length+count>131072 || p->units+count>524288) { Fail(p,3);return NO; }
+    if(*length+count>131072) { FailReason(p,3,"string-limit");return NO; }
+    if(p->units+count>524288) { FailReason(p,3,"decoded-text-limit");return NO; }
     if(*length+count>*capacity) {
         NSUInteger next=*capacity ? *capacity*2:64;
         unichar *grown=realloc(*buffer,next*sizeof(unichar));
-        if(!grown){Fail(p,3);return NO;}*buffer=grown;*capacity=next;
+        if(!grown){FailReason(p,3,"allocation-failed");return NO;}*buffer=grown;*capacity=next;
     }
     if(count==2){scalar-=0x10000;(*buffer)[(*length)++]=(unichar)(0xd800+(scalar>>10));(*buffer)[(*length)++]=(unichar)(0xdc00+(scalar&1023));}
     else (*buffer)[(*length)++]=(unichar)scalar;
@@ -95,20 +104,23 @@ static NSString *String(LMJSON *p) {
 }
 static id Value(LMJSON *p);
 static id Container(LMJSON *p,BOOL object) {
-    if(++p->depth>64 || ++p->containers>4096){Fail(p,3);p->depth--;return nil;}
+    if(++p->depth>64){FailReason(p,3,"depth-limit");p->depth--;return nil;}
+    if(++p->containers>4096){FailReason(p,3,"container-limit");p->depth--;return nil;}
     p->position++;Space(p);NSUInteger entries=0;
     id mutable=object ? (id)[[NSMutableDictionary alloc] init] : (id)[[NSMutableArray alloc] init];
     @try {
         unsigned char close=object ? '}':']';
         if(p->position<p->size && p->bytes[p->position]==close){p->position++;return [mutable copy];}
         while(!p->failure) {
-            if(++entries>8192){Fail(p,3);break;}
+            if(++entries>8192){FailReason(p,3,"entry-limit");break;}
             NSString *key=nil;id value=nil;
             @try {
                 if(object) {
                     if(!Token(p))break;key=String(p);if(!key)break;Space(p);
                     if(p->position>=p->size || p->bytes[p->position++]!=':'){Fail(p,2);break;}
-                    if([mutable objectForKey:key]){Fail(p,2);break;}
+                    /* The provider emits repeated albums members. Decode every
+                     * member and count its resources; the last value replaces
+                     * earlier values, matching ordinary JSON decoder behavior. */
                 }
                 value=Value(p);if(!value)break;
                 if(object)[mutable setObject:value forKey:key];else[mutable addObject:value];
@@ -143,7 +155,7 @@ static NSNumber *Number(LMJSON *p) {
         NSUInteger first=p->position;while(p->position<p->size && Digit(p->bytes[p->position]))p->position++;
         if(p->position==first){Fail(p,2);return nil;}
     }
-    NSUInteger count=p->position-start;if(count>128){Fail(p,3);return nil;}
+    NSUInteger count=p->position-start;if(count>128){FailReason(p,3,"number-length-limit");return nil;}
     if(!floating) {
         uint64_t n=0;BOOL overflow=NO;
         for(NSUInteger i=start+(negative?1:0);i<p->position;i++) {
@@ -155,11 +167,11 @@ static NSNumber *Number(LMJSON *p) {
             if(n<=(uint64_t)LLONG_MAX)return [[NSNumber alloc] initWithLongLong:-(long long)n];
             if(n==(uint64_t)LLONG_MAX+1)return [[NSNumber alloc] initWithLongLong:LLONG_MIN];
         }
-        Fail(p,5);return nil; /* Never round integer identifiers through double. */
+        FailReason(p,5,"integer-range");return nil; /* Never round integer identifiers through double. */
     }
     char buffer[129];memcpy(buffer,p->bytes+start,count);buffer[count]=0;char *end=NULL;errno=0;
     double number=strtod_l(buffer,&end,p->locale);
-    if(end!=buffer+count || !isfinite(number) || (errno==ERANGE && number==0)){Fail(p,5);return nil;}
+    if(end!=buffer+count || !isfinite(number) || (errno==ERANGE && number==0)){FailReason(p,5,"float-range");return nil;}
     return [[NSNumber alloc] initWithDouble:number];
 }
 static id Value(LMJSON *p) {
@@ -180,19 +192,27 @@ static id Value(LMJSON *p) {
 @implementation LMSearchJSON
 + (id)parseData:(NSData *)data error:(NSError **)error {
     if(error)*error=nil;LMJSON p;memset(&p,0,sizeof(p));id result=nil;
-    if(![data isKindOfClass:[NSData class]] || !data.length || data.length>1024*1024)p.failure=1;
-    else {
-        p.bytes=data.bytes;p.size=data.length;p.locale=newlocale(LC_NUMERIC_MASK,"C",(locale_t)0);
-        if(!p.locale)p.failure=5;
-        @try {
+    @try {
+        if(![data isKindOfClass:[NSData class]] || !data.length || data.length>1024*1024)Fail(&p,1);
+        else {
+            p.bytes=data.bytes;p.size=data.length;p.locale=newlocale(LC_NUMERIC_MASK,"C",(locale_t)0);
+            if(!p.locale)FailReason(&p,5,"locale-init");
             if(!p.failure)result=Value(&p);Space(&p);
             if(p.position!=p.size)Fail(&p,2);
-        } @catch(NSException *exception){(void)exception;Fail(&p,6);}
-        @finally { if(p.locale)freelocale(p.locale); }
-    }
+        }
+    } @catch(NSException *exception) {
+        NSString *name=[exception name];
+        p.exceptionKind=[name isEqualToString:NSInvalidArgumentException]?1:[name isEqualToString:NSRangeException]?2:[name isEqualToString:NSMallocException]?3:4;
+        FailReason(&p,6,p.exceptionKind==1?"foundation-invalid-argument":p.exceptionKind==2?"foundation-range":p.exceptionKind==3?"foundation-allocation":"foundation-exception");
+    } @finally { if(p.locale)freelocale(p.locale); }
     if(p.failure || !result) {
         [result release];
-        if(error)*error=[NSError errorWithDomain:@"LocalMusic.SearchJSON" code:p.failure?:2 userInfo:[NSDictionary dictionaryWithObjectsAndKeys:@"The search response could not be decoded safely.",NSLocalizedDescriptionKey,[NSNumber numberWithUnsignedInteger:p.position],@"offset",nil]];
+        if(!p.failure)Fail(&p,2);
+        if(error) {
+            NSString *reason=[NSString stringWithUTF8String:p.detail?:"invalid-syntax"];
+            NSString *description=[NSString stringWithFormat:@"Search decoding failed: %@ (code %ld, byte %lu; tokens %lu, containers %lu, text %lu).",reason,(long)p.failure,(unsigned long)p.position,(unsigned long)p.tokens,(unsigned long)p.containers,(unsigned long)p.units];
+            *error=[NSError errorWithDomain:@"LocalMusic.SearchJSON" code:p.failure userInfo:[NSDictionary dictionaryWithObjectsAndKeys:description,NSLocalizedDescriptionKey,reason,@"reason",[NSNumber numberWithUnsignedInteger:p.position],@"offset",[NSNumber numberWithUnsignedInteger:p.tokens],@"tokens",[NSNumber numberWithUnsignedInteger:p.containers],@"containers",[NSNumber numberWithUnsignedInteger:p.units],@"decodedUnits",nil]];
+        }
         return nil;
     }
     return [result autorelease];

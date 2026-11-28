@@ -37,7 +37,7 @@ still permitted; it is unrelated to response decoding.
 Fixtures include a valid response exactly 78,698 bytes long (matching the
 reported device response size, without copying account data), both fixed-length
 and chunked delivery, Unicode and escaped strings, all four result kinds, empty
-results, HTTP/API errors, malformed/invalid-UTF8/duplicate-key JSON, oversized
+results, HTTP/API errors, malformed/invalid-UTF8 JSON, duplicate-member compatibility, oversized
 Search responses and invalid result structure. Assertions check the actual
 normalized result model, completion count, main-thread delivery, drained worker
 pools, queue cleanup, outbound OAuth isolation and absence of cookies/internal
@@ -73,3 +73,17 @@ only by the fast actual API completion on the main thread; its ordering
 assertion is not replaced with a timing sleep or removed. This host setup does
 not prove Apple NSOperationQueue's scheduler behavior. It avoids attributing a
 known GNUstep scheduler artifact to the iOS application.
+
+A real unauthenticated API response subsequently revealed repeated `albums`
+members with different values. The decoder now follows last-member-wins
+semantics while still counting every member against its resource budgets. A
+connected TLS fixture emits a wrong first album followed by the correct final
+album and requires the final value to survive API/model normalization. The
+older duplicate-root-result case still fails because its last empty result has
+no valid Search model; this is a model-shape rejection, not duplicate-key
+rejection. No real account response is committed as a test fixture.
+
+Connected MIME cases also cover HTTP200 HTML, HTML mislabeled as JSON,
+text/plain containing valid JSON, missing-MIME HTML, missing-MIME valid JSON and
+application/octet-stream valid JSON. These exercise the production Search-only
+MIME/prefix gate over actual TLS bytes, complementing the API contract tests.

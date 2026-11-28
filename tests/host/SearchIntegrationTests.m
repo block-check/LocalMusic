@@ -171,6 +171,10 @@ int main(int argc,char **argv) {
     id first=array&&[items count]?[items objectAtIndex:0]:nil;
     NSString *title=[first isKindOfClass:[NSDictionary class]]?([first objectForKey:@"title"]?:[first objectForKey:@"name"]):nil;
     NSString *escaped=[first isKindOfClass:[NSDictionary class]]?[first objectForKey:@"fixtureEscapes"]:nil;
+    id albums=[first isKindOfClass:[NSDictionary class]]?[first objectForKey:@"albums"]:nil;
+    id album=[albums isKindOfClass:[NSArray class]]&&[albums count]?[albums objectAtIndex:0]:nil;
+    id albumID=[album isKindOfClass:[NSDictionary class]]?[album objectForKey:@"id"]:nil;
+    NSString *albumText=[albumID isKindOfClass:[NSString class]]?albumID:([albumID isKindOfClass:[NSNumber class]]?[albumID stringValue]:@"");
     [queueLock lock];NSUInteger pending=[mainBlocks count];[queueLock unlock];
     NSDictionary *report=[NSDictionary dictionaryWithObjectsAndKeys:
         [NSNumber numberWithBool:call->done],@"done",[NSNumber numberWithUnsignedInteger:call->callbacks],@"callbacks",
@@ -183,7 +187,7 @@ int main(int argc,char **argv) {
         [NSNumber numberWithBool:retained&&released],@"capturedObjectLifetimePassed",
         [NSNumber numberWithInteger:call->error.code],@"errorCode",call->error.domain?:@"",@"errorDomain",
         [NSNumber numberWithBool:array],@"itemsArray",[NSNumber numberWithUnsignedInteger:array?[items count]:0],@"itemsCount",
-        title?:@"",@"firstTitle",escaped?:@"",@"firstEscapes",
+        title?:@"",@"firstTitle",escaped?:@"",@"firstEscapes",albumText?:@"",@"firstAlbumID",
         [NSNumber numberWithDouble:call->completedAt],@"firstRequestCompletedAt",
         [NSNumber numberWithDouble:other?other->completedAt:0],@"newerRequestCompletedAt",
         [NSNumber numberWithInteger:other?other->error.code:0],@"newerRequestError",
