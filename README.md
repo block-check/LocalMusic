@@ -8,9 +8,6 @@ Objective-C/C sources, manual reference counting and an ARMv7 build targeting
 iOS 6.0. It talks directly to Yandex's API and media servers; no companion
 backend or third-party token service is required.
 
-This is an independent project, not an official Yandex application. The API and
-public OAuth compatibility profile are external dependencies that may change.
-
 ## Sign-in and privacy
 
 **No third-party proxy servers or token forwarding.** LocalMusic connects
