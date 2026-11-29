@@ -10,6 +10,33 @@ Objective-C/C sources, manual reference counting and an ARMv7 build targeting
 iOS 6.0. It talks directly to Yandex's API and media servers; no companion
 backend or third-party token service is required.
 
+## Features
+
+Sign-in and music playback tested on a physical **iPhone 3GS running iOS 6.1.6**.
+
+| Collection | Liked tracks | Player |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/collection.png" alt="Collection menu on iPhone 3GS" width="240"> | <img src="docs/screenshots/liked-tracks.png" alt="Liked tracks on iPhone 3GS" width="240"> | <img src="docs/screenshots/player.png" alt="Player on iPhone 3GS" width="240"> |
+
+<p align="center">
+  <img src="docs/screenshots/player-landscape.png" alt="Landscape Player on iPhone 3GS" width="760">
+</p>
+
+- Direct search for tracks, artists, albums and playlists.
+- Liked tracks and albums, collection browsing, and artist/album/playlist pages.
+- Progressive MP3 streaming, seek controls, shuffle, repeat and headset controls.
+- My Wave batches append to the queue, preserving previous-track history.
+- Cover artwork, LRC/TEXT lyrics, timed-line highlighting and navigation.
+- Portrait and landscape Player, with artist navigation.
+- Last track, queue and position restore paused without opening Player at startup.
+- Optional local Documents library, excluded from the default build and enabled
+  with `--local-library`.
+
+Full playback requires the appropriate Yandex service entitlement. The client
+uses supported full-track responses rather than substituting previews. See the
+[feature/test matrix](docs/TEST_MATRIX.md) and [user backlog](docs/USER_BACKLOG.md)
+for incomplete features and device feedback.
+
 ## Sign-in and privacy
 
 **No third-party proxy servers or token forwarding.** LocalMusic connects
@@ -32,25 +59,6 @@ music:content music:read music:write
 Music write access enables likes; no payment or unrelated account permissions
 are requested. The token stays in the device's Keychain and is never sent to
 media CDNs.
-
-## Features
-
-Sign-in and music playback tested on a physical **iPhone 3GS running iOS 6.1.6**.
-
-- Direct search for tracks, artists, albums and playlists.
-- Liked tracks and albums, collection browsing, and artist/album/playlist pages.
-- Progressive MP3 streaming, seek controls, shuffle, repeat and headset controls.
-- My Wave batches append to the queue, preserving previous-track history.
-- Cover artwork, LRC/TEXT lyrics, timed-line highlighting and navigation.
-- Portrait and landscape Player, with artist navigation.
-- Last track, queue and position restore paused without opening Player at startup.
-- Optional local Documents library, excluded from the default build and enabled
-  with `--local-library`.
-
-Full playback requires the appropriate Yandex service entitlement. The client
-uses supported full-track responses rather than substituting previews. See the
-[feature/test matrix](docs/TEST_MATRIX.md) and [user backlog](docs/USER_BACKLOG.md)
-for incomplete features and device feedback.
 
 ## Build
 

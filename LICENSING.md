@@ -17,6 +17,10 @@ notices remain in effect; this repository does not relicense others' work.
 - `App/cacert.pem`: Mozilla-derived certificate bundle, with provenance in
   [third_party/CA_README.md](third_party/CA_README.md) and the accompanying
   [MPL-2.0](third_party/MPL-2.0.txt).
+- `docs/screenshots/`: user-supplied app screenshots and device mockups. The
+  phone reference by JoBot164 is CC0; screenshot UI and album artwork retain
+  their respective rights. Sources and compositing details are recorded in
+  [docs/screenshots/README.md](docs/screenshots/README.md).
 - Public OAuth compatibility profile: original MIT copyright/license notice
   is preserved in `App/LMOAuthClient.m`; protocol dependency is explained in
   [docs/AUTHORIZATION.md](docs/AUTHORIZATION.md).
