@@ -136,6 +136,21 @@ static void Capture(NSException *exception) {
     /* Keep guard set: never recurse while terminating. */
 }
 @implementation LMDiagnosticReport
++ (NSString *)playbackErrorSummary:(NSError *)error {
+    NSSet *allowed = [NSSet setWithObjects:@"AVFoundationErrorDomain", NSOSStatusErrorDomain, NSURLErrorDomain,
+        @"LocalMusic.Transport", @"LocalMusic.Stream", @"LocalMusic.API", nil];
+    NSMutableArray *lines = [NSMutableArray array];
+    NSMutableSet *seen = [NSMutableSet set];
+    for (NSUInteger depth = 0; [error isKindOfClass:[NSError class]] && depth < 6; depth++) {
+        NSValue *identity = [NSValue valueWithNonretainedObject:error];
+        if ([seen containsObject:identity]) break;
+        [seen addObject:identity];
+        NSString *domain = [allowed containsObject:error.domain] ? error.domain : @"Other";
+        [lines addObject:[NSString stringWithFormat:@"%@: %ld", domain, (long)error.code]];
+        error = [error.userInfo objectForKey:NSUnderlyingErrorKey];
+    }
+    return [lines componentsJoinedByString:@"\n"];
+}
 + (NSDictionary *)reportForException:(NSException *)exception buildIdentifier:(NSString *)buildIdentifier imageRecord:(NSDictionary *)imageRecord {
     NSString *name=@"NSException",*reason=@"Unclassified Objective-C exception";
     NSString *rawName=[exception name];

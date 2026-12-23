@@ -9,4 +9,8 @@ extern unsigned char *MD5(const unsigned char *, size_t, unsigned char *);
 static inline unsigned char *CC_MD5(const void *data, CC_LONG length, unsigned char *digest) {
     return MD5((const unsigned char *)data, (size_t)length, digest);
 }
+extern unsigned char *SHA256(const unsigned char *, size_t, unsigned char *);
+static inline unsigned char *CC_SHA256(const void *data, CC_LONG length, unsigned char *digest) {
+    return SHA256((const unsigned char *)data, (size_t)length, digest);
+}
 #endif

@@ -2,7 +2,9 @@
  * sentinel and explicit GNU MRC Block ownership bridge; never its main(). */
 #define main LMUnusedSearchIntegrationMain
 #define __wrap_getaddrinfo LMUnusedSearchDNSWrapper
+#define __wrap_NSSearchPathForDirectoriesInDomains LMUnusedLyricsSearchDirectories
 #include "SearchIntegrationTests.m"
+#undef __wrap_NSSearchPathForDirectoriesInDomains
 #undef __wrap_getaddrinfo
 #undef main
 #import "LMContentClient.h"
@@ -19,6 +21,10 @@ static NSString *LyricsCredential(id self,SEL selector){(void)self;(void)selecto
 int __wrap_getaddrinfo(const char *node,const char *service,const struct addrinfo *hints,struct addrinfo **result){
     if(!node||!service||strcmp(service,"443")||(strcmp(node,"api.music.yandex.net")&&strcmp(node,"music-lyrics.s3-private.mds.yandex.net")&&strcmp(node,"music-lyric.s3-private.mds.yandex.net")&&strcmp(node,"music-lyrics.s3.mds.yandex.net")&&strcmp(node,"storage.mds.yandex.net")))return EAI_NONAME;
     return __real_getaddrinfo("127.0.0.1",getenv("LMTEST_PORT"),hints,result);
+}
+NSArray *__wrap_NSSearchPathForDirectoriesInDomains(NSSearchPathDirectory directory,NSSearchPathDomainMask domain,BOOL expand) {
+    if(directory==NSCachesDirectory && getenv("LMTEST_CACHES"))return [NSArray arrayWithObject:[NSString stringWithUTF8String:getenv("LMTEST_CACHES")]];
+    return LMUnusedLyricsSearchDirectories(directory,domain,expand);
 }
 @interface LMLyricsCall : NSObject { @public BOOL done;NSUInteger callbacks;NSDictionary *value;NSError *failure; }
 - (void)start;

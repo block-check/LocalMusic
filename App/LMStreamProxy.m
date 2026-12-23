@@ -2,6 +2,8 @@
 #import "LMHTTPTransport.h"
 #import "LMAPIClient.h"
 #import "LMHTTPRules.h"
+#import "LMDiskCache.h"
+#import "LMCredentials.h"
 #import <dispatch/dispatch.h>
 #import <Security/Security.h>
 #include <sys/socket.h>
@@ -75,10 +77,22 @@ static BOOL LMProxyContentRange(NSString *value, BOOL unsatisfied, unsigned long
 - (BOOL)isStopped;
 - (NSURL *)remoteURLForNewRequest;
 - (void)completeRefresh:(NSURL *)url error:(NSError *)error generation:(NSUInteger)generation;
+- (void)recordFailure:(NSInteger)code message:(NSString *)message cause:(NSError *)cause;
 @end
 
 @implementation LMStreamProxy
 @synthesize localURL = _localURL;
+- (NSError *)lastError { @synchronized(self) { return [[_lastError retain] autorelease]; } }
+- (void)recordFailure:(NSInteger)code message:(NSString *)message cause:(NSError *)cause {
+    NSMutableDictionary *info = [NSMutableDictionary dictionaryWithObject:message forKey:NSLocalizedDescriptionKey];
+    if (cause) {
+        NSSet *domains = [NSSet setWithObjects:@"LocalMusic.Transport", @"LocalMusic.API", NSURLErrorDomain, NSOSStatusErrorDomain, nil];
+        NSString *domain = [domains containsObject:cause.domain] ? cause.domain : @"LocalMusic.StreamCause";
+        [info setObject:[NSError errorWithDomain:domain code:cause.code userInfo:nil] forKey:NSUnderlyingErrorKey];
+    }
+    NSError *failure = [NSError errorWithDomain:@"LocalMusic.Stream" code:code userInfo:info];
+    @synchronized(self) { [_lastError release]; _lastError = [failure retain]; }
+}
 
 - (id)initWithURL:(NSURL *)remote error:(NSError **)error {
     if (!(self = [super init])) return nil;
@@ -339,18 +353,31 @@ static BOOL LMProxyContentRange(NSString *value, BOOL unsatisfied, unsigned long
         }
     }
     if ([[lines objectAtIndex:0] hasSuffix:@"HTTP/1.1"] && !hasHost) { LMProxyReject(fd, 400); return; }
+    LMDiskCache *cache = [LMDiskCache sharedCache];
+    NSUInteger cacheGeneration = cache.generation;
     NSURL *remote = [self remoteURLForNewRequest];
-    if (!remote) { if (![self isStopped]) LMProxyReject(fd, 502); return; }
+    if (!remote) {
+        if (![self isStopped]) {
+            [_refreshCondition lock]; NSError *cause = [[_refreshError retain] autorelease]; [_refreshCondition unlock];
+            [self recordFailure:7 message:@"Could not refresh the audio link." cause:cause]; LMProxyReject(fd, 502);
+        }
+        return;
+    }
     NSMutableURLRequest *upstream = [NSMutableURLRequest requestWithURL:remote];
     [upstream setHTTPMethod:@"GET"];
+    [LMHTTPTransport allowMediaRedirectsForRequest:upstream];
     [upstream setValue:@"audio/mpeg,audio/*;q=0.9" forHTTPHeaderField:@"Accept"];
     if (range) [upstream setValue:range forHTTPHeaderField:@"Range"];
     __block BOOL sentHeaders = NO;
     __block BOOL rejected = NO;
     __block BOOL hasExpected = NO;
     __block unsigned long long expected = 0, received = 0;
+    __block LMDiskCacheWriter *writer = nil;
+    NSString *account = [[LMCredentials token] copy];
+    NSString *numericID = [[_trackID componentsSeparatedByString:@":"] objectAtIndex:0];
+    NSString *audioKey = account.length ? [LMDiskCache keyForKind:@"audio" identifier:numericID accountToken:account] : nil;
     NSError *error = nil;
-    [LMHTTPTransport streamRequest:upstream response:^BOOL(NSHTTPURLResponse *response) {
+    BOOL success = [LMHTTPTransport streamRequest:upstream response:^BOOL(NSHTTPURLResponse *response) {
         if ([self isStopped]) return NO;
         NSInteger status = response.statusCode;
         NSString *contentRange = LMProxyField(response, @"Content-Range");
@@ -365,6 +392,7 @@ static BOOL LMProxyContentRange(NSString *value, BOOL unsatisfied, unsigned long
         NSString *mime = [[[[contentType componentsSeparatedByString:@";"] objectAtIndex:0]
             stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]] lowercaseString];
         if ((status != 200 && status != 206) || !([mime hasPrefix:@"audio/"] || [mime isEqualToString:@"application/octet-stream"])) {
+            [self recordFailure:status != 200 && status != 206 ? status : 4 message:status != 200 && status != 206 ? @"The audio server rejected playback." : @"The audio server returned an unsupported content type." cause:nil];
             rejected = YES; return NO;
         }
         NSString *length = LMProxyField(response, @"Content-Length");
@@ -384,14 +412,37 @@ static BOOL LMProxyContentRange(NSString *value, BOOL unsatisfied, unsigned long
         if (status == 206) [headers appendFormat:@"Content-Range: %@\r\n", contentRange];
         NSString *acceptRanges = [[LMProxyField(response, @"Accept-Ranges") lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
         if ([acceptRanges isEqualToString:@"bytes"] || [acceptRanges isEqualToString:@"none"]) [headers appendFormat:@"Accept-Ranges: %@\r\n", acceptRanges];
+        /* Cache only an entire representation, never an AVPlayer probe or
+         * seek fragment. A 206 is complete only for bytes 0-(total-1)/total. */
+        BOOL entire = status == 200;
+        if (status == 206 && hasExpected && expected) {
+            NSString *full = [NSString stringWithFormat:@"bytes 0-%llu/%llu", expected - 1, expected];
+            entire = [contentRange isEqualToString:full];
+        }
+        if (!head && entire && audioKey) @synchronized(cache) {
+            if (cacheGeneration == cache.generation && ![cache fileURLForKey:audioKey])
+                writer = [[cache writerForKey:audioKey] retain];
+        }
         [headers appendString:@"\r\n"];
         sentHeaders = YES;
         return LMProxySendText(fd, headers) && !head;
     } data:^BOOL(NSData *chunk) {
         if ([self isStopped] || head || !sentHeaders || rejected || (hasExpected && [chunk length] > expected - received)) return NO;
         received += [chunk length];
+        if (writer && (![account isEqual:[LMCredentials token]] || ![writer appendData:chunk])) { [writer cancel]; [writer release]; writer = nil; }
         return LMProxySend(fd, chunk);
     } cancelled:^BOOL { return [self isStopped]; } error:&error];
+    BOOL complete = success && !rejected && ![self isStopped] && (!hasExpected || received == expected);
+    if (writer) {
+        if (complete && [account isEqual:[LMCredentials token]]) [writer finish]; else [writer cancel];
+        [writer release];
+    }
+    [account release];
+    if (complete) @synchronized(self) { [_lastError release]; _lastError = nil; }
+    if (!complete && (!head || !sentHeaders || rejected) && ![self isStopped] && ![self lastError]) {
+        if (rejected) [self recordFailure:5 message:@"The audio response has invalid range or length headers." cause:nil];
+        else [self recordFailure:2 message:@"The audio connection failed or the stream was incomplete." cause:error];
+    }
     if (!sentHeaders && ![self isStopped]) LMProxyReject(fd, 502);
 }
 
@@ -400,6 +451,7 @@ static BOOL LMProxyContentRange(NSString *value, BOOL unsatisfied, unsigned long
     [_acceptQueue release]; [_workers release]; [_clients release];
     [_remoteURL release]; [_localURL release]; [_capabilityPath release];
     [_trackID release]; [_remoteURLDate release]; [_refreshCondition release]; [_refreshError release];
+    [_lastError release];
     [super dealloc];
 }
 @end

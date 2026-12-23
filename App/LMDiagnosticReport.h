@@ -1,6 +1,8 @@
 #import <Foundation/Foundation.h>
 /* Own-process NSException and bounded search stages. Never reads OS crash reports. */
 @interface LMDiagnosticReport : NSObject
+/* Bounded numeric NSError cause chain. Never includes userInfo, URL or text. */
++ (NSString *)playbackErrorSummary:(NSError *)error;
 + (NSDictionary *)reportForException:(NSException *)exception
                     buildIdentifier:(NSString *)buildIdentifier
                         imageRecord:(NSDictionary *)imageRecord;

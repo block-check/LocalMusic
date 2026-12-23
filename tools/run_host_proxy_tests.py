@@ -27,9 +27,9 @@ def main():
                '-I' + str(HOST / 'usr/include'), '-I' + str(HOST / 'usr/include/GNUstep'),
                '-I' + str(HOST / 'usr/lib/gcc/x86_64-linux-gnu/13/include'), '-I' + str(ROOT / 'App'),
                '-L' + str(HOST / 'usr/lib'), '-L' + str(HOST / 'usr/lib/x86_64-linux-gnu'),
-               str(ROOT / 'App/LMStreamProxy.m'), str(ROOT / 'App/LMHTTPRules.c'),
+               str(ROOT / 'App/LMStreamProxy.m'), str(ROOT / 'App/LMDiskCache.m'), str(ROOT / 'App/LMHTTPRules.c'),
                str(ROOT / 'App/LMTransportRules.c'), str(ROOT / 'tests/host/ProxyIntegrationTests.m'),
-               '-lBlocksRuntime', '-lgnustep-base', '-lobjc', '-o', str(output)]
+               '-l:libcrypto.so.3', '-lBlocksRuntime', '-lgnustep-base', '-lobjc', '-o', str(output)]
     subprocess.run(command, env=host_env, check=True)
     if not args.build_only:
         subprocess.run([str(output)], env=host_env, check=True, timeout=60)

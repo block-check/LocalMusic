@@ -101,3 +101,17 @@ The user subsequently logged out of all Yandex sessions. All authenticated child
 processes had already completed; no further external requests or reauthorization
 were started by this test runner. Stored-token validity after logout must be
 checked separately under the user's direction.
+
+The playback diagnostic also exercises the actual production LMStreamProxy with
+loopback GET/HEAD Range requests `bytes=0-1`, `bytes=0-65535` and `bytes=-32`.
+It checks206 status, byte counts, Content-Length and Content-Range consistency,
+using bounded socket reads rather than downloading a complete track. Reports
+omit the loopback capability path and all signed upstream URLs. The direct
+media probe opts into the production media-only redirect policy when that API
+is available; other API requests do not receive that flag.
+
+On2026-12-24 the existing direct live probe reached a media HTTP308 after stream
+resolution succeeded. An attempt to run the new authenticated proxy diagnostic
+was rejected by automatic approval review because current reuse authorization
+was not established after the prior logout. The new harness was therefore only
+compiled offline; no proxy live pass is claimed until renewed authorization.

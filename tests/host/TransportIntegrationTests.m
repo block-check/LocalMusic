@@ -21,7 +21,7 @@ static void CrashTrace(int signalNumber) {
 int __real_getaddrinfo(const char *, const char *, const struct addrinfo *, struct addrinfo **);
 int __wrap_getaddrinfo(const char *node, const char *service, const struct addrinfo *hints, struct addrinfo **result) {
     if (!node || !service || strcmp(service, "443") ||
-        (strcmp(node, "api.music.yandex.net") && strcmp(node, "oauth.yandex.ru") && strcmp(node, "fixture.storage.yandex.net") && strcmp(node, "avatars.yandex.net") && strcmp(node, "wrong.music.yandex.net"))) return EAI_NONAME;
+        (strcmp(node, "api.music.yandex.net") && strcmp(node, "oauth.yandex.ru") && strcmp(node, "fixture.storage.yandex.net") && strcmp(node, "alias.storage.yandex.net") && strcmp(node, "avatars.yandex.net") && strcmp(node, "music-lyrics.s3-private.mds.yandex.net") && strcmp(node, "wrong.music.yandex.net"))) return EAI_NONAME;
     return __real_getaddrinfo("127.0.0.1", getenv("LMTEST_PORT"), hints, result);
 }
 static IMP originalBundlePath;
@@ -114,10 +114,11 @@ int main(int argc, char **argv) {
     for (NSString *key in headers) [request setValue:[headers objectForKey:key] forHTTPHeaderField:key];
     if ([options objectForKey:@"method"]) [request setHTTPMethod:[options objectForKey:@"method"]];
     if ([options objectForKey:@"body"]) [request setHTTPBody:[[options objectForKey:@"body"] dataUsingEncoding:NSUTF8StringEncoding]];
+    if ([[options objectForKey:@"mediaRedirects"] boolValue]) [LMHTTPTransport allowMediaRedirectsForRequest:request];
     __block NSUInteger responseCount = 0, chunks = 0, bytes = 0;
     __block NSInteger status = 0;
     __block double firstChunk = -1;
-    __block BOOL sawRange = NO;
+    __block BOOL sawRange = NO, intermediateHeader = NO;
     double started = Now();
     __block NSError *error = nil;
     __block NSString *returnedBody = nil;
@@ -134,6 +135,7 @@ int main(int argc, char **argv) {
         [operation waitUntilFinished];
     } else success = [LMHTTPTransport streamRequest:request response:^BOOL(NSHTTPURLResponse *response) {
         responseCount++; status = response.statusCode;
+        intermediateHeader = [[response allHeaderFields] objectForKey:@"x-intermediate"] != nil;
         sawRange = [[response allHeaderFields] objectForKey:@"content-range"] != nil;
         return ![[options objectForKey:@"abortHeaders"] boolValue];
     } data:^BOOL(NSData *data) {
@@ -141,7 +143,7 @@ int main(int argc, char **argv) {
         chunks++; bytes += data.length;
         return ![[options objectForKey:@"abortData"] boolValue];
     } cancelled:^BOOL {
-        return [[options objectForKey:@"cancelled"] boolValue];
+        return [[options objectForKey:@"cancelled"] boolValue] || ([[options objectForKey:@"cancelAfterElapsedMilliseconds"] doubleValue]>0 && (Now()-started)*1000 >= [[options objectForKey:@"cancelAfterElapsedMilliseconds"] doubleValue]);
     } error:&error];
     double requestElapsed = Now() - started;
     __block NSUInteger recoveryCount = 0;
@@ -156,7 +158,7 @@ int main(int argc, char **argv) {
         [NSNumber numberWithBool:success], @"success", [NSNumber numberWithInteger:status], @"status",
         [NSNumber numberWithUnsignedInteger:responseCount], @"responses", [NSNumber numberWithUnsignedInteger:chunks], @"chunks",
         [NSNumber numberWithUnsignedInteger:bytes], @"bytes", [NSNumber numberWithDouble:firstChunk], @"firstChunk",
-        [NSNumber numberWithDouble:requestElapsed], @"elapsed", [NSNumber numberWithUnsignedInteger:recoveryCount], @"recoveryCount", [NSNumber numberWithBool:sawRange], @"contentRange",
+        [NSNumber numberWithDouble:requestElapsed], @"elapsed", [NSNumber numberWithUnsignedInteger:recoveryCount], @"recoveryCount", [NSNumber numberWithBool:sawRange], @"contentRange", [NSNumber numberWithBool:intermediateHeader], @"intermediateHeader",
         [NSNumber numberWithInteger:error ? error.code : 0], @"errorCode", nil];
     if (returnedBody) {
         NSMutableDictionary *withBody = [NSMutableDictionary dictionaryWithDictionary:report];

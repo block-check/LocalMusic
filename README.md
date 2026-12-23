@@ -28,6 +28,8 @@ Sign-in and music playback tested on a physical **iPhone 3GS running iOS 6.1.6**
 - My Wave batches append to the queue, preserving previous-track history.
 - Cover artwork, LRC/TEXT lyrics, timed-line highlighting and navigation.
 - Portrait and landscape Player, with artist navigation.
+- Bounded on-device audio, artwork and lyrics cache, with next-track prefetch
+  and controls in iPhone Settings → LocalMusic (from v0.2.9).
 - Last track, queue and position restore paused without opening Player at startup.
 - Optional local Documents library, excluded from the default build and enabled
   with `--local-library`.

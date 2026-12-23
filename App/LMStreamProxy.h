@@ -19,8 +19,11 @@
     NSUInteger _refreshGeneration;
     NSError *_refreshError;
     LMAPIRequest *_refreshRequest;
+    NSError *_lastError;
 }
 @property(nonatomic, readonly, retain) NSURL *localURL;
+/* Fixed messages and numeric causes only; no URLs, credentials or API bodies. */
+@property(nonatomic, readonly, retain) NSError *lastError;
 - (id)initWithURL:(NSURL *)remote error:(NSError **)error;
 - (id)initWithTrackID:(NSString *)trackID initialURL:(NSURL *)remote error:(NSError **)error;
 - (void)stop;

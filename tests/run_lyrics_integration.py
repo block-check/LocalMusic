@@ -22,7 +22,7 @@ def module(name,path):
 
 def build():
     sys.path.insert(0,str(ROOT/'tools'));builder=module('lyrics_mbedtls',ROOT/'tools/build_host_mbedtls.py');library=builder.build()
-    names=['LMHTTPTransport.m','LMTransportRules.c','LMContentClient.m','LMAPIClient.m','LMSearchJSON.m','LMSearchResults.m','LMDiagnosticReport.m']
+    names=['LMHTTPTransport.m','LMTransportRules.c','LMContentClient.m','LMDiskCache.m','LMAPIClient.m','LMSearchJSON.m','LMSearchResults.m','LMDiagnosticReport.m']
     sources=[ROOT/'App'/name for name in names]+[ROOT/'tests/host/LyricsIntegrationTests.m']
     tracked=sources+[ROOT/'tests/host/SearchIntegrationTests.m',ROOT/'tests/search/include/dispatch/dispatch.h',Path(__file__).resolve()]+list((ROOT/'App').glob('*.h'))
     hashes={str(path.relative_to(ROOT)):hashlib.sha256(path.read_bytes()).hexdigest() for path in tracked}
@@ -109,6 +109,7 @@ def main():
         try:
             for scenario,code,kind,count in cases:
                 fixture.scenario=scenario;fixture.requests=[];fixture.errors=[]
+                case_cache=directory/(scenario+"-cache");case_cache.mkdir(mode=0o700);env["LMTEST_CACHES"]=str(case_cache)
                 for file in [directory/'ready',directory/'changed']:
                     if file.exists():file.unlink()
                 completed=subprocess.run([str(output),scenario],env=env,check=True,capture_output=True,text=True,timeout=25)

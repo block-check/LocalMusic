@@ -2,8 +2,29 @@
 #import "LMContentClient.h"
 #import "LMHTTPTransport.h"
 #import "LMCredentials.h"
+#import "LMDiskCache.h"
 #include <math.h>
 #include <Block.h>
+#if !defined(__APPLE__)
+#include <Block_private.h>
+#include <dlfcn.h>
+/* libBlocksRuntime's generic GNU build has no ObjC retain hook. Model Apple's
+ * MRC captured-object ownership; delegate block/byref handling to the runtime. */
+void _Block_object_assign(void *destination,const void *object,const int flags) {
+    if ((flags & (BLOCK_FIELD_IS_BLOCK|BLOCK_FIELD_IS_WEAK|BLOCK_BYREF_CALLER)) == BLOCK_FIELD_IS_OBJECT) {
+        *(id *)destination=[(id)object retain]; return;
+    }
+    static void (*original)(void *,const void *,int); if(!original) original=dlsym(RTLD_NEXT,"_Block_object_assign");
+    original(destination,object,flags);
+}
+void _Block_object_dispose(const void *object,const int flags) {
+    if ((flags & (BLOCK_FIELD_IS_BLOCK|BLOCK_FIELD_IS_WEAK|BLOCK_BYREF_CALLER)) == BLOCK_FIELD_IS_OBJECT) { [(id)object release]; return; }
+    static void (*original)(const void *,int); if(!original) original=dlsym(RTLD_NEXT,"_Block_object_dispose");
+    original(object,flags);
+}
+
+
+#endif
 
 static NSMutableArray *requests, *fixtures, *pending;
 static BOOL deferReplies;
@@ -37,9 +58,23 @@ static unsigned checks, failures;
     else completion([fixture objectForKey:@"data"],[fixture objectForKey:@"response"],[fixture objectForKey:@"error"]); return nil;
 }
 + (NSOperation *)downloadURL:(NSURL *)url toPath:(NSString *)path completion:(LMHTTPCompletion)completion { return nil; }
++ (void)allowMediaRedirectsForRequest:(NSMutableURLRequest *)request {(void)request;}
 + (BOOL)streamRequest:(NSURLRequest *)request response:(BOOL (^)(NSHTTPURLResponse *))response data:(BOOL (^)(NSData *))data cancelled:(BOOL (^)(void))cancelled error:(NSError **)error { return NO; }
 @end
-static void Reset(void) { deferReplies = NO; [pending removeAllObjects]; [[LMContentClient sharedClient] purgePlayerCache]; [requests removeAllObjects]; [fixtures removeAllObjects]; fixtureToken = @"fixture_only_token"; }
+static void Pump(void) {
+    NSDate *until=[NSDate dateWithTimeIntervalSinceNow:.06];
+    while([until timeIntervalSinceNow]>0)[[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.002]];
+}
+/* Legacy protocol assertions deliberately use memory-only cache; persistent
+ * behavior below uses the real production class and a private temp directory. */
+@interface LMFixtureContentClient : LMContentClient @end
+@implementation LMFixtureContentClient
+- (LMContentRequest *)coverForURI:(NSString *)uri completion:(LMAPICompletion)c {LMContentRequest *h=[super coverForURI:uri completion:c];Pump();return h;}
+- (LMContentRequest *)lyricsForTrackID:(NSString *)identifier completion:(LMAPICompletion)c {LMContentRequest *h=[super lyricsForTrackID:identifier completion:c];Pump();return h;}
+- (LMContentRequest *)lyricsForTrack:(NSDictionary *)track completion:(LMAPICompletion)c {LMContentRequest *h=[super lyricsForTrack:track completion:c];Pump();return h;}
+@end
+static LMContentClient *Client(void) {static LMContentClient *client;if(!client)client=[[LMFixtureContentClient alloc] initWithCache:nil];return client;}
+static void Reset(void) { deferReplies = NO; [pending removeAllObjects]; [Client() purgePlayerCache]; [requests removeAllObjects]; [fixtures removeAllObjects]; fixtureToken = @"fixture_only_token"; }
 static void Body(NSString *text) { [fixtures addObject:[NSDictionary dictionaryWithObject:[text dataUsingEncoding:NSUTF8StringEncoding] forKey:@"data"]]; }
 static void JSON(id value) { [fixtures addObject:[NSDictionary dictionaryWithObject:[NSJSONSerialization dataWithJSONObject:value options:0 error:NULL] forKey:@"data"]]; }
 static void Missing(NSInteger code) { [fixtures addObject:[NSDictionary dictionaryWithObject:[NSError errorWithDomain:@"LocalMusic.Transport" code:code userInfo:nil] forKey:@"error"]]; }
@@ -53,12 +88,12 @@ static void TestLyricsErrorClassification(void) {
     NSString *cdn=@"https://music-lyrics.s3-private.mds.yandex.net/fixture";
     __block id result=nil; __block NSError *failure=nil;
     Reset(); HTTPFailure(404); HTTPFailure(404);
-    [[LMContentClient sharedClient] lyricsForTrackID:@"123" completion:^(id value,NSError *error){result=value;failure=error;}];
+    [Client() lyricsForTrackID:@"123" completion:^(id value,NSError *error){[result release];result=[value retain];[failure release];failure=[error retain];}];
     CHECK(!result && failure.code==404 && [requests count]==2,"real HTTP404 status becomes unavailable after one TEXT fallback");
     CHECK([[failure localizedDescription] rangeOfString:@"token" options:NSCaseInsensitiveSearch].location==NSNotFound,"missing lyrics never blames token");
     for (NSNumber *status in [NSArray arrayWithObjects:@401,@403,@500,@502,nil]) {
         Reset(); HTTPFailure([status integerValue]); result=nil;failure=nil;
-        [[LMContentClient sharedClient] lyricsForTrackID:@"123" completion:^(id value,NSError *error){result=value;failure=error;}];
+        [Client() lyricsForTrackID:@"123" completion:^(id value,NSError *error){[result release];result=[value retain];[failure release];failure=[error retain];}];
         CHECK(!result && failure.code==[status integerValue] && [requests count]==1,"API HTTPauth/permission/server status remains distinct without fallback");
         CHECK([failure.domain isEqual:@"LocalMusic.Content"] && [[failure localizedDescription] rangeOfString:@"token" options:NSCaseInsensitiveSearch].location==NSNotFound,"HTTPerrors use lyrics-specific message without token-invalid claim");
         CHECK([fixtureToken isEqual:@"fixture_only_token"],"lyrics failure never removes account credentials");
@@ -66,18 +101,18 @@ static void TestLyricsErrorClassification(void) {
     NSArray *errors=[NSArray arrayWithObjects:@"internal-error",[NSNull null],@42,[NSArray array], [NSDictionary dictionaryWithObject:@"something-new" forKey:@"name"], [NSDictionary dictionaryWithObject:[NSNull null] forKey:@"name"],nil];
     for (id apiError in errors) {
         Reset(); JSON([NSDictionary dictionaryWithObject:apiError forKey:@"error"]); result=nil;failure=nil;
-        [[LMContentClient sharedClient] lyricsForTrackID:@"123" completion:^(id value,NSError *error){result=value;failure=error;}];
+        [Client() lyricsForTrackID:@"123" completion:^(id value,NSError *error){[result release];result=[value retain];[failure release];failure=[error retain];}];
         CHECK(!result && failure.code==4 && [requests count]==1,"unknown or malformed APIerror is generic, never fabricated401");
         CHECK([fixtureToken isEqual:@"fixture_only_token"],"unknown APIerror preserves credentials");
     }
     for (id apiError in [NSArray arrayWithObjects:@"not-found",[NSDictionary dictionaryWithObject:@"lyrics-not-found" forKey:@"name"],nil]) {
         Reset(); JSON([NSDictionary dictionaryWithObject:apiError forKey:@"error"]); HTTPFailure(404); result=nil;failure=nil;
-        [[LMContentClient sharedClient] lyricsForTrackID:@"123" completion:^(id value,NSError *error){result=value;failure=error;}];
+        [Client() lyricsForTrackID:@"123" completion:^(id value,NSError *error){[result release];result=[value retain];[failure release];failure=[error retain];}];
         CHECK(!result && failure.code==404 && [requests count]==2,"explicit missing APIenvelope uses one fallback, not authorization");
     }
     for (NSNumber *status in [NSArray arrayWithObjects:@401,@403,nil]) {
         Reset(); LyricsMetadata(cdn); HTTPFailure([status integerValue]); result=nil;failure=nil;
-        [[LMContentClient sharedClient] lyricsForTrackID:@"123" completion:^(id value,NSError *error){result=value;failure=error;}];
+        [Client() lyricsForTrackID:@"123" completion:^(id value,NSError *error){[result release];result=[value retain];[failure release];failure=[error retain];}];
         CHECK(!result && failure.code==403 && [requests count]==2,"signed CDN401/403 means unavailable download, not OAuth401");
         CHECK([[failure localizedDescription] rangeOfString:@"expired"].location!=NSNotFound && [fixtureToken isEqual:@"fixture_only_token"],"signed URL failure has accurate message and preserves account");
         CHECK([[requests lastObject] valueForHTTPHeaderField:@"Authorization"]==nil,"failed CDN request still has no OAuth");
@@ -85,14 +120,14 @@ static void TestLyricsErrorClassification(void) {
 }
 static void Deliver(NSUInteger index) {
     LMContentPending *reply = [[[pending objectAtIndex:index] retain] autorelease];
-    [pending removeObjectAtIndex:index]; [reply deliver];
+    [pending removeObjectAtIndex:index]; [reply deliver]; Pump();
 }
 static void TestSessionCache(void) {
-    LMContentClient *client = [LMContentClient sharedClient];
+    LMContentClient *client = Client();
     NSString *a = @"avatars.yandex.net/cache/a/%%", *b = @"avatars.yandex.net/cache/b/%%";
     NSString *cdn = @"https://music-lyrics.s3-private.mds.yandex.net/cache";
     __block id result = nil; __block NSError *failure = nil;
-    LMAPICompletion receive = ^(id value, NSError *error) { result = value; failure = error; };
+    LMAPICompletion receive = ^(id value, NSError *error) { [result release];result=[value retain]; [failure release];failure=[error retain]; };
     Reset(); NSMutableData *mutable = [NSMutableData dataWithData:[@"cover-A" dataUsingEncoding:NSUTF8StringEncoding]];
     [fixtures addObject:[NSDictionary dictionaryWithObject:mutable forKey:@"data"]];
     [client coverForURI:a completion:receive]; [mutable setLength:0];
@@ -192,11 +227,11 @@ static void TestCovers(void) {
     NSArray *bad = [NSArray arrayWithObjects:@"http://avatars.yandex.net/a", @"https://avatars.yandex.net.evil.test/a", @"https://evilavatars.yandex.net/a", @"https://x.avatars.yandex.net/a", @"https://u:p@avatars.yandex.net/a", @"https://avatars.yandex.net:444/a", @"https://avatars.yandex.net/a#b", @"file:///tmp/a", @"avatars.yandex.net/a b", [NSNull null], nil];
     for (id uri in bad) CHECK([LMContentParser coverURLForURI:uri error:NULL] == nil, "untrusted/credentialed/downgraded cover URI rejected");
     Reset(); Body(@"fixture-image-bytes"); __block id result = nil; __block NSError *failure = nil;
-    [[LMContentClient sharedClient] coverForURI:[good objectAtIndex:0] completion:^(id value,NSError *error){result=value;failure=error;}];
+    [Client() coverForURI:[good objectAtIndex:0] completion:^(id value,NSError *error){[result release];result=[value retain];[failure release];failure=[error retain];}];
     CHECK([result isKindOfClass:[NSData class]] && failure == nil && [requests count] == 1, "cover fetch returns raw NSData");
     CHECK([[requests lastObject] valueForHTTPHeaderField:@"Authorization"] == nil, "cover request contains no OAuth");
     Reset(); Missing(404); result = nil; failure = nil;
-    [[LMContentClient sharedClient] coverForURI:[good objectAtIndex:0] completion:^(id value,NSError *error){result=value;failure=error;}];
+    [Client() coverForURI:[good objectAtIndex:0] completion:^(id value,NSError *error){[result release];result=[value retain];[failure release];failure=[error retain];}];
     CHECK(!result && failure.code == 404, "cover missing error propagated");
 }
 static void TestLyricsRequests(void) {
@@ -204,7 +239,7 @@ static void TestLyricsRequests(void) {
     CHECK([[LMContentParser lyricsSignatureForTrackID:@"000123:456" timestamp:1700000000ULL] isEqual:[LMContentParser lyricsSignatureForTrackID:@"123" timestamp:1700000000ULL]], "album suffix and leading zero normalization");
     NSString *cdn = @"https://music-lyrics.s3-private.mds.yandex.net/test?signature=fixture";
     Reset(); LyricsMetadata(cdn); Body(@"[00:01.25]Fixture words"); __block NSDictionary *lyrics = nil; __block NSError *failure = nil;
-    [[LMContentClient sharedClient] lyricsForTrackID:@"123:456" completion:^(id result,NSError *error){lyrics=result;failure=error;}];
+    [Client() lyricsForTrackID:@"123:456" completion:^(id result,NSError *error){[lyrics release];lyrics=[result retain];[failure release];failure=[error retain];}];
     CHECK(lyrics && !failure && [[lyrics objectForKey:@"format"] isEqual:@"LRC"] && [requests count]==2, "lyrics metadata then synchronized payload");
     NSURLRequest *api = [requests objectAtIndex:0], *resource = [requests objectAtIndex:1];
     CHECK([api.URL.host isEqual:@"api.music.yandex.net"] && [api.URL.path isEqual:@"/tracks/123/lyrics"], "lyrics authenticated exact API origin");
@@ -217,34 +252,34 @@ static void TestLyricsRequests(void) {
     }
     CHECK([[query objectForKey:@"format"] isEqual:@"LRC"] && [[query objectForKey:@"sign"] isEqual:[LMContentParser lyricsSignatureForTrackID:@"123" timestamp:[[query objectForKey:@"timeStamp"] longLongValue]]], "timestamp signature correctly percent-encoded in request");
     Reset(); Missing(404); LyricsMetadata(cdn); Body(@"Plain words"); lyrics=nil; failure=nil;
-    [[LMContentClient sharedClient] lyricsForTrackID:@"123" completion:^(id result,NSError *error){lyrics=result;failure=error;}];
+    [Client() lyricsForTrackID:@"123" completion:^(id result,NSError *error){[lyrics release];lyrics=[result retain];[failure release];failure=[error retain];}];
     CHECK(lyrics && !failure && [[lyrics objectForKey:@"format"] isEqual:@"TEXT"] && [requests count]==3, "404 LRC falls back to TEXT once");
     CHECK([[[requests objectAtIndex:1] URL].query rangeOfString:@"format=TEXT"].location != NSNotFound, "fallback asks correct format");
     Reset(); LyricsMetadata(cdn); Body(@" \n"); LyricsMetadata(cdn); Body(@"Fallback after empty LRC"); lyrics=nil; failure=nil;
-    [[LMContentClient sharedClient] lyricsForTrackID:@"123" completion:^(id result,NSError *error){lyrics=result;failure=error;}];
+    [Client() lyricsForTrackID:@"123" completion:^(id result,NSError *error){[lyrics release];lyrics=[result retain];[failure release];failure=[error retain];}];
     CHECK(lyrics && !failure && [[lyrics objectForKey:@"format"] isEqual:@"TEXT"] && [requests count]==4, "empty LRC payload falls back to TEXT once");
     Reset(); Body(@"not json"); lyrics=nil; failure=nil;
-    [[LMContentClient sharedClient] lyricsForTrackID:@"123" completion:^(id result,NSError *error){lyrics=result;failure=error;}];
+    [Client() lyricsForTrackID:@"123" completion:^(id result,NSError *error){[lyrics release];lyrics=[result retain];[failure release];failure=[error retain];}];
     CHECK(!lyrics && failure && [requests count]==1, "malformed lyrics JSON fails without fallback");
     Reset(); Missing(404); Missing(404); lyrics=nil; failure=nil;
-    [[LMContentClient sharedClient] lyricsForTrackID:@"123" completion:^(id result,NSError *error){lyrics=result;failure=error;}];
+    [Client() lyricsForTrackID:@"123" completion:^(id result,NSError *error){[lyrics release];lyrics=[result retain];[failure release];failure=[error retain];}];
     CHECK(!lyrics && failure.code==404 && [requests count]==2, "both formats absent stop without recursion");
     Reset(); Missing(401); lyrics=nil; failure=nil;
-    [[LMContentClient sharedClient] lyricsForTrackID:@"123" completion:^(id result,NSError *error){lyrics=result;failure=error;}];
+    [Client() lyricsForTrackID:@"123" completion:^(id result,NSError *error){[lyrics release];lyrics=[result retain];[failure release];failure=[error retain];}];
     CHECK(!lyrics && failure.code==401 && [requests count]==1, "auth failure never retries TEXT");
     NSArray *bad = [NSArray arrayWithObjects:@"https://evil.test/a", @"https://music-lyrics.s3-private.mds.yandex.net.evil.test/a", @"http://music-lyrics.s3-private.mds.yandex.net/a", @"https://u@music-lyrics.s3-private.mds.yandex.net/a", nil];
     for (NSString *url in bad) {
         Reset(); LyricsMetadata(url); lyrics=nil; failure=nil;
-        [[LMContentClient sharedClient] lyricsForTrackID:@"123" completion:^(id result,NSError *error){lyrics=result;failure=error;}];
+        [Client() lyricsForTrackID:@"123" completion:^(id result,NSError *error){[lyrics release];lyrics=[result retain];[failure release];failure=[error retain];}];
         CHECK(!lyrics && failure && [requests count]==1, "hostile lyrics CDN rejected locally");
     }
     Reset(); fixtureToken=nil; lyrics=nil; failure=nil;
-    [[LMContentClient sharedClient] lyricsForTrackID:@"123" completion:^(id result,NSError *error){lyrics=result;failure=error;}];
+    [Client() lyricsForTrackID:@"123" completion:^(id result,NSError *error){[lyrics release];lyrics=[result retain];[failure release];failure=[error retain];}];
     CHECK(!lyrics && failure.code==401 && ![requests count], "missing OAuth fails locally");
     NSArray *invalidIDs = [NSArray arrayWithObjects:@"../x", @"1&x=2", @"-1", @"0", [NSNull null], @"1:2:3", @"18446744073709551616", nil];
     for (id identifier in invalidIDs) {
         Reset(); failure=nil;
-        [[LMContentClient sharedClient] lyricsForTrackID:identifier completion:^(id result,NSError *error){failure=error;}];
+        [Client() lyricsForTrackID:identifier completion:^(id result,NSError *error){[failure release];failure=[error retain];}];
         CHECK(failure && ![requests count], "invalid track ID never reaches network");
     }
 }
@@ -259,29 +294,29 @@ static void TestLyricsProtocolEvidence(void) {
     NSArray *mime=[NSArray arrayWithObjects:@"application/json",@"text/html",@"application/json",nil];
     for(NSUInteger i=0;i<metadata.count;i++) {
         Reset();TypedBody([metadata objectAtIndex:i],[mime objectAtIndex:i]);result=nil;error=nil;
-        [[LMContentClient sharedClient] lyricsForTrackID:@"123" completion:^(id r,NSError *e){result=r;error=e;}];
+        [Client() lyricsForTrackID:@"123" completion:^(id r,NSError *e){[result release];result=[r retain];[error release];error=[e retain];}];
         CHECK(!result && error.code==4 && [[error.userInfo objectForKey:@"stage"] isEqual:@"metadata"] && [[error.userInfo objectForKey:@"format"] isEqual:@"LRC"],"metadata MIME/HTML/malformed JSON has accurate stage and format");
         CHECK([error.localizedDescription rangeOfString:@"SENSITIVE"].location==NSNotFound && requests.count==1,"bad metadata never displays server body or retries as missing lyrics");
     }
     for(NSString *type in [NSArray arrayWithObjects:@"text/plain; charset=utf-8",@"application/octet-stream",@"text/lrc",@"text/x-lrc",@"application/x-lrc",nil]) {
         Reset();LyricsMetadata(cdn);TypedBody(@"[00:01.00]Fixture line",type);result=nil;error=nil;
-        [[LMContentClient sharedClient] lyricsForTrackID:@"123" completion:^(id r,NSError *e){result=r;error=e;}];
+        [Client() lyricsForTrackID:@"123" completion:^(id r,NSError *e){[result release];result=[r retain];[error release];error=[e retain];}];
         CHECK(result && !error && [[result objectForKey:@"lines"] count]==1,"known lyrics text MIME types decode real LRC");
     }
     Reset();LyricsMetadata(cdn);TypedBody(@"<html>SENSITIVE-DOWNLOAD</html>",@"text/plain");result=nil;error=nil;
-    [[LMContentClient sharedClient] lyricsForTrackID:@"123" completion:^(id r,NSError *e){result=r;error=e;}];
+    [Client() lyricsForTrackID:@"123" completion:^(id r,NSError *e){[result release];result=[r retain];[error release];error=[e retain];}];
     CHECK(!result && error.code==4 && [[error.userInfo objectForKey:@"stage"] isEqual:@"download"] && [error.localizedDescription rangeOfString:@"SENSITIVE"].location==NSNotFound,"HTML resource mislabeled text is rejected safely");
     Reset();LyricsMetadata(cdn);TypedBody(@"<html>PRIVATE</html>",@"text/x-lrc");result=nil;error=nil;
-    [[LMContentClient sharedClient] lyricsForTrackID:@"123" completion:^(id r,NSError *e){result=r;error=e;}];
+    [Client() lyricsForTrackID:@"123" completion:^(id r,NSError *e){[result release];result=[r retain];[error release];error=[e retain];}];
     CHECK(!result && error.code==4 && requests.count==2,"x-lrc MIME never bypasses HTML-prefix rejection");
     Reset();LyricsMetadata(cdn);TypedBody(@"<3 ordinary lyrics",@"text/plain");result=nil;error=nil;
-    [[LMContentClient sharedClient] lyricsForTrackID:@"123" completion:^(id r,NSError *e){result=r;error=e;}];
+    [Client() lyricsForTrackID:@"123" completion:^(id r,NSError *e){[result release];result=[r retain];[error release];error=[e retain];}];
     CHECK(result && !error && [[result objectForKey:@"text"] isEqual:@"<3 ordinary lyrics"],"literal angle bracket lyrics remain valid text");
     Reset();HTTPFailure(403);result=nil;error=nil;
-    [[LMContentClient sharedClient] lyricsForTrackID:@"123" completion:^(id r,NSError *e){result=r;error=e;}];
+    [Client() lyricsForTrackID:@"123" completion:^(id r,NSError *e){[result release];result=[r retain];[error release];error=[e retain];}];
     CHECK(!result && error.code==403 && [[error.userInfo objectForKey:@"stage"] isEqual:@"metadata"] && [[error.userInfo objectForKey:@"httpStatus"] intValue]==403 && requests.count==1,"403 remains permission failure with precise metadata context, no speculative TEXT fallback");
     Reset();LyricsMetadata(cdn);HTTPFailure(403);result=nil;error=nil;
-    [[LMContentClient sharedClient] lyricsForTrackID:@"123" completion:^(id r,NSError *e){result=r;error=e;}];
+    [Client() lyricsForTrackID:@"123" completion:^(id r,NSError *e){[result release];result=[r retain];[error release];error=[e retain];}];
     CHECK(!result && error.code==403 && [[error.userInfo objectForKey:@"stage"] isEqual:@"download"] && fixtureToken,"CDN403 distinguished from metadata403, credentials unchanged");
 }
 static void TestLyricsClockDiagnostic(void) {
@@ -289,12 +324,12 @@ static void TestLyricsClockDiagnostic(void) {
     NSString *date=[formatter stringFromDate:[NSDate dateWithTimeIntervalSinceNow:7200]];
     Reset();NSHTTPURLResponse *response=[[[NSHTTPURLResponse alloc] initWithURL:[NSURL URLWithString:@"https://api.music.yandex.net/tracks/123/lyrics"] statusCode:403 HTTPVersion:@"HTTP/1.1" headerFields:[NSDictionary dictionaryWithObject:date forKey:@"Date"]] autorelease];
     [fixtures addObject:[NSDictionary dictionaryWithObject:response forKey:@"response"]];
-    __block NSError *error=nil;[[LMContentClient sharedClient] lyricsForTrackID:@"123" completion:^(id r,NSError *e){(void)r;error=e;}];
+    __block NSError *error=nil;[Client() lyricsForTrackID:@"123" completion:^(id r,NSError *e){(void)r;[error release];error=[e retain];}];
     long long skew=[[error.userInfo objectForKey:@"clockSkewSeconds"] longLongValue];
     CHECK(error.code==403 && skew>7190 && skew<=7200 && [error.localizedDescription rangeOfString:@"Date & Time"].location!=NSNotFound,"verified server Date exposes safe clock skew hint, not an automatic time override");
     CHECK(requests.count==1 && [fixtureToken isEqual:@"fixture_only_token"],"clock mismatch never triggers signing retry or changes credentials");
     Reset();response=[[[NSHTTPURLResponse alloc] initWithURL:[NSURL URLWithString:@"https://api.music.yandex.net/tracks/123/lyrics"] statusCode:403 HTTPVersion:@"HTTP/1.1" headerFields:[NSDictionary dictionaryWithObject:@"invalid PRIVATE-DATE-FIXTURE" forKey:@"Date"]] autorelease];[fixtures addObject:[NSDictionary dictionaryWithObject:response forKey:@"response"]];error=nil;
-    [[LMContentClient sharedClient] lyricsForTrackID:@"123" completion:^(id r,NSError *e){(void)r;error=e;}];
+    [Client() lyricsForTrackID:@"123" completion:^(id r,NSError *e){(void)r;[error release];error=[e retain];}];
     CHECK(![error.userInfo objectForKey:@"clockSkewSeconds"] && [error.localizedDescription rangeOfString:@"PRIVATE"].location==NSNotFound,"malformed Date header is ignored without reflection");[formatter release];
 }
 static NSDictionary *MetadataTrack(id sync,id text) {
@@ -311,8 +346,8 @@ static void TestMetadataFormat(void) {
     CHECK([[LMContentParser preferredLyricsFormatForTrack:MetadataTrack([[[NSNumber alloc] initWithBool:NO] autorelease],[[[NSNumber alloc] initWithBool:YES] autorelease])] isEqual:@"TEXT"],"decoder-style boolean objects remain valid hints");
     for(id track in [NSArray arrayWithObjects:MetadataTrack(nil,[NSNumber numberWithBool:YES]),MetadataTrack([NSNumber numberWithBool:NO],nil),MetadataTrack([NSNumber numberWithBool:NO],[NSNumber numberWithBool:NO]),MetadataTrack(@0,@1),MetadataTrack(@"false",@"true"),MetadataTrack([NSNull null],[NSNumber numberWithBool:YES]),[NSDictionary dictionaryWithObject:[NSNull null] forKey:@"lyricsInfo"],[NSDictionary dictionary],[NSNull null],nil])
         CHECK([[LMContentParser preferredLyricsFormatForTrack:track] isEqual:@"LRC"],"missing/malformed/nonboolean hints keep conservative LRC");
-    LMContentClient *client=[LMContentClient sharedClient];NSString *cdn=@"https://music-lyrics.s3-private.mds.yandex.net/fixture";
-    __block id result=nil;__block NSError *failure=nil;LMAPICompletion receive=^(id r,NSError *e){result=r;failure=e;};
+    LMContentClient *client=Client();NSString *cdn=@"https://music-lyrics.s3-private.mds.yandex.net/fixture";
+    __block id result=nil;__block NSError *failure=nil;LMAPICompletion receive=^(id r,NSError *e){[result release];result=[r retain];[failure release];failure=[e retain];};
     Reset();LyricsMetadata(cdn);Body(@"plain first");[client lyricsForTrack:plain completion:receive];
     CHECK(result && !failure && [[result objectForKey:@"format"] isEqual:@"TEXT"] && requests.count==2,"text-only track starts with TEXT and succeeds");
     CHECK([[[requests objectAtIndex:0] URL].query rangeOfString:@"format=TEXT"].location!=NSNotFound,"metadata-guided first request is TEXT");
@@ -345,7 +380,7 @@ static void TestLyricsResourcePolicy(void) {
         Reset();NSString *address=[NSString stringWithFormat:@"https://%@/PRIVATE-PATH?X-Amz-Signature=PRIVATE-SIGNATURE",host];
         NSError *validation=nil;CHECK([LMContentParser lyricsResourceURLForString:address error:&validation]!=nil && !validation,"existing shared trusted media families accept lyrics signed resources");
         LyricsMetadata(address);Body(@"[00:01]Fixture text");__block NSDictionary *result=nil;__block NSError *error=nil;
-        [[LMContentClient sharedClient] lyricsForTrackID:@"123" completion:^(id r,NSError *e){result=r;error=e;}];
+        [Client() lyricsForTrackID:@"123" completion:^(id r,NSError *e){[result release];result=[r retain];[error release];error=[e retain];}];
         CHECK(result && !error && requests.count==2,"trusted metadata flows through real lyrics client to alias resource");
         NSURLRequest *resource=requests.count>1?[requests objectAtIndex:1]:nil;
         CHECK([[resource.URL host] isEqual:host] && ![resource valueForHTTPHeaderField:@"Authorization"] && ![resource valueForHTTPHeaderField:@"X-Yandex-Music-Client"],"each alias CDN request excludes OAuth and client marker");
@@ -355,15 +390,57 @@ static void TestLyricsResourcePolicy(void) {
         NSError *error=nil;CHECK(![LMContentParser lyricsResourceURLForString:address error:&error] && error.code==1,"unsafe or non-resource lyrics address is rejected");
         CHECK([error.userInfo objectForKey:@"urlRejectionReason"] && [error.userInfo objectForKey:@"scheme"] && [error.userInfo objectForKey:@"host"] && [error.userInfo objectForKey:@"port"],"rejected address exposes bounded scheme host port and reason only");
         CHECK([[error.userInfo description] rangeOfString:@"PRIVATE"].location==NSNotFound && [error.localizedDescription rangeOfString:@"https://"].location==NSNotFound,"URL errors never retain path query credentials fragment or full URL");
-        Reset();LyricsMetadata(address);__block BOOL rejected=NO;[[LMContentClient sharedClient] lyricsForTrackID:@"123" completion:^(id r,NSError *e){rejected=!r && e.code==1;}];
+        Reset();LyricsMetadata(address);__block BOOL rejected=NO;[Client() lyricsForTrackID:@"123" completion:^(id r,NSError *e){rejected=!r && e.code==1;}];
         CHECK(rejected && requests.count==1,"actual client rejects unsafe metadata resource before network request");
     }
     NSError *error=nil;CHECK([LMContentParser lyricsResourceURLForString:@"https://storage.mds.yandex.net:443/a?sig=fixture" error:&error]!=nil,"explicit default TLS port remains accepted");
     CHECK(![LMContentParser lyricsResourceURLForString:(id)[NSNull null] error:&error] && [[error.userInfo description] rangeOfString:@"null"].location==NSNotFound,"non-string URL rejects with safe structural diagnostics");
 }
+static BOOL observeDiskThread, diskStayedOffMain=YES;
+@interface LMObservedDiskCache : LMDiskCache @end
+@implementation LMObservedDiskCache
+- (NSData *)dataForKey:(NSString *)key maxBytes:(NSUInteger)maximum {if(observeDiskThread && [NSThread isMainThread])diskStayedOffMain=NO;return [super dataForKey:key maxBytes:maximum];}
+- (BOOL)storeData:(NSData *)data forKey:(NSString *)key generation:(NSUInteger)generation {if(observeDiskThread && [NSThread isMainThread])diskStayedOffMain=NO;return [super storeData:data forKey:key generation:generation];}
+@end
+static void TestDiskContent(void) {
+    Reset();
+    NSString *directory=[NSTemporaryDirectory() stringByAppendingPathComponent:[[NSProcessInfo processInfo] globallyUniqueString]];
+    observeDiskThread=YES;
+    LMDiskCache *cache=[[LMObservedDiskCache alloc] initWithDirectory:directory byteLimit:4*1024*1024];
+    LMContentClient *client=[[LMContentClient alloc] initWithCache:cache];
+    __block id result=nil;__block NSUInteger callbacks=0;__block BOOL onMain=NO;
+    LMAPICompletion completion=^(id value,NSError *error){(void)error;[result release];result=[value retain];callbacks++;onMain=[NSThread isMainThread];};
+    Body(@"cover disk bytes");[client coverForURI:@"avatars.yandex.net/disk/%%" completion:completion];Pump();
+    CHECK(callbacks==1 && onMain && requests.count==1,"disk cold cover callback arrives on main");
+    [client release];client=[[LMContentClient alloc] initWithCache:cache];
+    [client coverForURI:@"avatars.yandex.net/disk/%%" completion:completion];Pump();
+    CHECK(requests.count==1 && [result length]==16,"new content client reads warm cover disk without network");
+    NSString *cdn=@"https://storage.mds.yandex.net/fixture";
+    LyricsMetadata(cdn);Body(@"[00:01]disk lyric");[client lyricsForTrackID:@"123" completion:completion];Pump();
+    [client release];client=[[LMContentClient alloc] initWithCache:cache];
+    [client lyricsForTrackID:@"123" completion:completion];Pump();
+    CHECK(requests.count==3 && [[result objectForKey:@"text"] isEqual:@"disk lyric"],"lyrics survive client restart in account-scoped disk cache");
+    [cache clear];[client lyricsForTrackID:@"123" completion:completion];Pump();
+    CHECK(requests.count==4,"disk clear also invalidates client memory entry");
+    CHECK(diskStayedOffMain,"real content disk reads and writes stay off main thread");observeDiskThread=NO;
+    NSString *key=[LMDiskCache keyForKind:@"lyrics" identifier:@"123|LRC" accountToken:fixtureToken];
+    NSArray *invalid=[NSArray arrayWithObjects:[@"corrupt plist bytes" dataUsingEncoding:NSUTF8StringEncoding],[NSDictionary dictionaryWithObjectsAndKeys:@42,@"text",@"LRC",@"format",[NSArray array],@"lines",nil],
+        [NSDictionary dictionaryWithObjectsAndKeys:@"bad",@"text",@"LRC",@"format",[NSArray arrayWithObject:@42],@"lines",nil],nil];
+    for(id malformed in invalid){
+        [client purgePlayerCache];NSData *bytes=[malformed isKindOfClass:[NSData class]]?malformed:[NSPropertyListSerialization dataWithPropertyList:malformed format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];[cache storeData:bytes forKey:key generation:cache.generation];
+        NSUInteger before=requests.count;LyricsMetadata(cdn);Body(@"refetched");[client lyricsForTrackID:@"123" completion:completion];Pump();
+        CHECK(requests.count==before+2 && [[result objectForKey:@"text"] isEqual:@"refetched"],"malformed cached lyric shape refetches safely");
+    }
+    [cache clear];[client purgePlayerCache];NSUInteger before=callbacks;
+    LMContentRequest *handle=[client lyricsForTrackID:@"789" completion:completion];[handle cancel];Pump();
+    CHECK(handle.isCancelled && callbacks==before,"cancelled disk lookup suppresses callback and network chain");
+    fixtureToken=nil;before=requests.count;[client lyricsForTrackID:@"123" completion:completion];Pump();
+    CHECK(requests.count==before && !result,"no token denies disk lyrics without network");
+    [client release];[cache release];[[NSFileManager defaultManager] removeItemAtPath:directory error:NULL];Reset();
+}
 int main(void) {
     NSAutoreleasePool *pool = [NSAutoreleasePool new]; requests=[NSMutableArray new];fixtures=[NSMutableArray new];pending=[NSMutableArray new];
-    TestMetadataFormat();TestLRC();TestCovers();TestLyricsRequests();TestLyricsErrorClassification();TestSessionCache();TestLyricsProtocolEvidence();TestLyricsClockDiagnostic();TestLyricsResourcePolicy();
+    TestDiskContent();TestMetadataFormat();TestLRC();TestCovers();TestLyricsRequests();TestLyricsErrorClassification();TestSessionCache();TestLyricsProtocolEvidence();TestLyricsClockDiagnostic();TestLyricsResourcePolicy();
     printf("Content contract checks: %u, failures: %u\n",checks,failures);
     [requests release];[fixtures release];[pending release];[pool drain];return failures?1:0;
 }

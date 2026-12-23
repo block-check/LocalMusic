@@ -33,6 +33,8 @@ typedef NS_ENUM(NSInteger, LMRepeatMode) {
 + (NSArray *)tracksFromBatch:(id)batch excludingTracks:(NSArray *)existing;
 - (BOOL)selectIndex:(NSInteger)index;
 - (NSInteger)nextIndexAutomatically:(BOOL)automatic;
+/* Read-only lookahead: same next result, without advancing shuffle/history. */
+- (NSInteger)peekNextIndexAutomatically:(BOOL)automatic;
 - (NSInteger)previousIndex;
 - (NSInteger)previousIndexForElapsedTime:(NSTimeInterval)elapsed;
 @end

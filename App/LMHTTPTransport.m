@@ -54,6 +54,15 @@ static NSError *LMHTTPError(NSInteger code, NSString *text) {
     return [NSError errorWithDomain:@"LocalMusic.Transport" code:code userInfo:
         [NSDictionary dictionaryWithObject:text forKey:NSLocalizedDescriptionKey]];
 }
+static BOOL LMMediaRedirectURLAllowed(NSURL *url) {
+    NSString *host = [[url host] lowercaseString];
+    return [[[url scheme] lowercaseString] isEqualToString:@"https"] &&
+        ![url user] && ![url password] && ![url fragment] &&
+        (![url port] || [[url port] integerValue] == 443) &&
+        !LMTransportAPIHostAllowed([host UTF8String]) &&
+        LMTransportMediaHostAllowed([host UTF8String]) &&
+        [[url absoluteString] length] <= 16384;
+}
 static double LMNow(void) { struct timeval t; gettimeofday(&t, NULL); return t.tv_sec + t.tv_usec / 1000000.0; }
 
 /* Connect nonblocking so a dead peer cannot hang a worker indefinitely. */
@@ -214,16 +223,26 @@ static BOOL LMWrite(NSData *chunk, FILE *file, NSMutableData *memory, unsigned l
     BOOL (^_streamCancelled)(void);
     NSError *_streamError;
     BOOL _streamSuccess;
+    BOOL _mediaRedirects;
+    NSUInteger _redirectHops;
+    NSMutableSet *_redirectVisited;
+    NSURLRequest *_redirectRequest;
 }
 - (id)initWithRequest:(NSURLRequest *)request outputPath:(NSString *)path completion:(LMHTTPCompletion)completion;
 - (void)performRequest;
+- (void)performSingleRequest;
 - (void)deliverData:(NSData *)data response:(NSHTTPURLResponse *)response error:(NSError *)error;
 - (BOOL)streamResponse:(BOOL (^)(NSHTTPURLResponse *))response data:(BOOL (^)(NSData *))data cancelled:(BOOL (^)(void))cancelled error:(NSError **)error;
 @end
 
 @implementation LMHTTPOperation
 - (id)initWithRequest:(NSURLRequest *)request outputPath:(NSString *)path completion:(LMHTTPCompletion)completion {
-    if ((self = [super init])) { _activeSocket = -1; _request = [request copy]; _outputPath = [path copy]; _completion = completion ? Block_copy(completion) : NULL; }
+    if ((self = [super init])) {
+        _activeSocket = -1; _request = [request copy]; _outputPath = [path copy]; _completion = completion ? Block_copy(completion) : NULL;
+        id marker = [NSURLProtocol propertyForKey:@"LocalMusic.MediaRedirects" inRequest:request];
+        _mediaRedirects = [marker isKindOfClass:[NSNumber class]] && [marker boolValue];
+        _redirectVisited = [[NSMutableSet alloc] init];
+    }
     return self;
 }
 - (void)main {
@@ -255,6 +274,17 @@ static BOOL LMWrite(NSData *chunk, FILE *file, NSMutableData *memory, unsigned l
     }
 }
 - (void)performRequest {
+    /* Each hop finishes and frees its TLS/socket state before the next one.
+     * The same operation and cancellation callback cover the whole chain. */
+    for (;;) {
+        if (_mediaRedirects && [_request.URL absoluteString]) [_redirectVisited addObject:[_request.URL absoluteString]];
+        [self performSingleRequest];
+        if (!_redirectRequest) break;
+        NSURLRequest *next = _redirectRequest; _redirectRequest = nil;
+        [_request release]; _request = next; ++_redirectHops;
+    }
+}
+- (void)performSingleRequest {
     NSError *error = nil, *lyricsStatusError = nil; NSHTTPURLResponse *response = nil; NSData *result = nil;
     FILE *file = NULL; BOOL createdFile = NO;
     mbedtls_ssl_context ssl; mbedtls_ssl_config config; mbedtls_net_context net;
@@ -383,12 +413,34 @@ static BOOL LMWrite(NSData *chunk, FILE *file, NSMutableData *memory, unsigned l
             if ([key rangeOfCharacterFromSet:badName].location != NSNotFound || [value rangeOfCharacterFromSet:badValue].location != NSNotFound) {
                 error = LMHTTPError(20, @"Invalid HTTP header name or value."); return;
             }
-            if ([fields objectForKey:key] && LMTransportFramingHeader([key UTF8String])) {
+            if ([fields objectForKey:key] && (LMTransportFramingHeader([key UTF8String]) || [key isEqualToString:@"location"])) {
                 error = LMHTTPError(20, @"Ambiguous HTTP response length."); return;
             }
             [fields setObject:value forKey:key];
         }
         response = [[[NSHTTPURLResponse alloc] initWithURL:url statusCode:(NSInteger)statusNumber HTTPVersion:[parts objectAtIndex:0] headerFields:fields] autorelease];
+        if (_mediaRedirects && _streamResponse && _streamData && !_outputPath &&
+            [[_request HTTPMethod] isEqualToString:@"GET"] && LMMediaRedirectURLAllowed(url) &&
+            (statusNumber == 307 || statusNumber == 308)) {
+            NSString *location = [fields objectForKey:@"location"];
+            NSURL *destination = nil;
+            if (location.length && location.length <= 16384 &&
+                [location rangeOfCharacterFromSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].location == NSNotFound &&
+                [location rangeOfCharacterFromSet:[NSCharacterSet controlCharacterSet]].location == NSNotFound)
+                destination = [[NSURL URLWithString:location relativeToURL:url] absoluteURL];
+            if (_redirectHops >= 3 || !LMMediaRedirectURLAllowed(destination) ||
+                [_redirectVisited containsObject:[destination absoluteString]]) {
+                error = LMHTTPError((NSInteger)statusNumber, @"An unsafe or repeated media redirect was rejected."); return;
+            }
+            NSMutableURLRequest *next = [NSMutableURLRequest requestWithURL:destination];
+            /* Construct a fresh GET; do not copy credentials, cookies, client
+             * markers, bodies or referrers between origins. */
+            for (NSString *name in [NSArray arrayWithObjects:@"Accept", @"Range", @"If-Range", nil]) {
+                NSString *value = [_request valueForHTTPHeaderField:name];
+                if (value) [next setValue:value forHTTPHeaderField:name];
+            }
+            _redirectRequest = [next copy]; return;
+        }
         if (!(oauthPost ? LMTransportOAuthStatusAllowed((unsigned)statusNumber) : LMTransportStatusAllowed((unsigned)statusNumber, _streamResponse != nil))) {
             NSError *statusError = LMHTTPError((NSInteger)statusNumber, statusNumber >= 300 && statusNumber < 400 ? @"Server redirect rejected." : @"The server rejected the request. Check your token and subscription.");
             if (statusNumber >= 400 && statusNumber <= 599 && !_outputPath && !_streamResponse && !_streamData && LMLyricsMetadataPathAllowed(host,[_request HTTPMethod],path)) lyricsStatusError = statusError;
@@ -460,12 +512,16 @@ static BOOL LMWrite(NSData *chunk, FILE *file, NSMutableData *memory, unsigned l
         /* Do not block sending close_notify after an error/cancellation. */
         mbedtls_net_free(&net); mbedtls_ssl_free(&ssl); mbedtls_ssl_config_free(&config);
         mbedtls_x509_crt_free(&ca); mbedtls_ctr_drbg_free(&random); mbedtls_entropy_free(&entropy);
-        if (_streamResponse || _streamData) { _streamSuccess = error == nil; _streamError = [error retain]; }
-        else [self deliverData:result response:response error:error];
+        if (error) { [_redirectRequest release]; _redirectRequest = nil; }
+        if (!_redirectRequest) {
+            if (_streamResponse || _streamData) { _streamSuccess = error == nil; [_streamError release]; _streamError = [error retain]; }
+            else [self deliverData:result response:response error:error];
+        }
     }
 }
 - (void)dealloc {
     [_request release]; [_outputPath release];
+    [_redirectVisited release]; [_redirectRequest release];
     if (_completion) Block_release(_completion);
     if (_streamResponse) Block_release(_streamResponse);
     if (_streamData) Block_release(_streamData);
@@ -475,6 +531,9 @@ static BOOL LMWrite(NSData *chunk, FILE *file, NSMutableData *memory, unsigned l
 @end
 
 @implementation LMHTTPTransport
++ (void)allowMediaRedirectsForRequest:(NSMutableURLRequest *)request {
+    [NSURLProtocol setProperty:[NSNumber numberWithBool:YES] forKey:@"LocalMusic.MediaRedirects" inRequest:request];
+}
 + (BOOL)streamRequest:(NSURLRequest *)request response:(BOOL (^)(NSHTTPURLResponse *))responseHandler data:(BOOL (^)(NSData *))dataHandler cancelled:(BOOL (^)(void))cancelled error:(NSError **)error {
     if (!responseHandler || !dataHandler) { if (error) *error = LMHTTPError(1, @"No stream handlers specified."); return NO; }
     LMHTTPOperation *operation = [[[LMHTTPOperation alloc] initWithRequest:request outputPath:nil completion:nil] autorelease];

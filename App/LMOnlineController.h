@@ -45,5 +45,7 @@
     LMAPIRequest *_likeRequest;
     NSUInteger _accountGeneration, _likeMutationGeneration;
     BOOL _loadingLikeState;
+    NSString *_pinnedAudioKey;
+    NSUInteger _prefetchScheduleSerial;
 }
 @end

@@ -13,13 +13,27 @@
 + (NSString *)lyricsSignatureForTrackID:(NSString *)trackID timestamp:(unsigned long long)timestamp;
 @end
 
+@class LMDiskCache;
+/* Cancellation suppresses completion and cancels the current metadata/resource stage. */
+@interface LMContentRequest : NSObject {
+    NSOperation *_operation;
+    LMAPICompletion _completion;
+    NSUInteger _stage;
+    BOOL _cancelled, _finished;
+}
+- (void)cancel;
+- (BOOL)isCancelled;
+@end
+
 @interface LMContentClient : NSObject {
+    LMDiskCache *_diskCache;
     NSString *_cachedCoverURL, *_cachedLyricsTrackID;
     NSData *_cachedCoverData, *_cachedLyricsData, *_lyricsAccountKey;
-    NSUInteger _coverCacheGeneration, _lyricsCacheGeneration;
+    NSUInteger _coverCacheGeneration, _lyricsCacheGeneration, _observedDiskGeneration;
 }
 + (LMContentClient *)sharedClient;
-/* Session memory only: one cover and one lyrics entry, each <=2MiB.
+- (id)initWithCache:(LMDiskCache *)cache;
+/* One memory entry per kind plus bounded shared disk cache, each <=2MiB.
  * Call from applicationDidReceiveMemoryWarning: and on explicit account reset.
  * Also invalidates in-flight cache writes; requests themselves are not cancelled. */
 - (void)purgePlayerCache;
@@ -27,7 +41,7 @@
  * All transport completions arrive on the main thread. OAuth only reaches the
  * exact API host; resource requests never carry it and never follow redirects. */
 /* Only explicit boolean sync=false and text=true chooses initial TEXT. */
-- (void)lyricsForTrack:(NSDictionary *)track completion:(LMAPICompletion)completion;
-- (void)lyricsForTrackID:(NSString *)trackID completion:(LMAPICompletion)completion;
-- (void)coverForURI:(NSString *)uri completion:(LMAPICompletion)completion;
+- (LMContentRequest *)lyricsForTrack:(NSDictionary *)track completion:(LMAPICompletion)completion;
+- (LMContentRequest *)lyricsForTrackID:(NSString *)trackID completion:(LMAPICompletion)completion;
+- (LMContentRequest *)coverForURI:(NSString *)uri completion:(LMAPICompletion)completion;
 @end

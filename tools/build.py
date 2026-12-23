@@ -34,6 +34,7 @@ def run(args):
 def source_hashes(profile=False):
     paths = sorted(p for directory in ['App', 'third_party']
                    for p in (ROOT / directory).rglob('*') if p.is_file())
+    paths.extend([ROOT / 'LICENSE', ROOT / 'LICENSING.md'])
     if profile:
         paths.append(ROOT / 'tests/ios/ResourceSampler.m')
     return {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
@@ -127,6 +128,11 @@ def main():
     for notice in (ROOT / 'third_party').iterdir():
         if notice.is_file():
             shutil.copy2(notice, notices / notice.name)
+    for notice_name in ['LICENSE', 'LICENSING.md']:
+        shutil.copy2(ROOT / notice_name, notices / notice_name)
+    settings = ROOT / 'App/Settings.bundle'
+    if settings.is_dir():
+        shutil.copytree(settings, app / 'Settings.bundle')
     # Ad-hoc signing is for a suitably configured jailbroken device only.
     entitlements = sign_app(resolved['LDID'], executable, info['CFBundleIdentifier'],
                             out / 'signing-entitlements.plist')

@@ -121,6 +121,13 @@ static NSString *LMQueueTrackID(id track) {
     }
 }
 
+- (NSInteger)peekNextIndexAutomatically:(BOOL)automatic {
+    if (_currentIndex < 0 || !_count) return -1;
+    if (automatic && _repeatMode == LMRepeatOne) return _currentIndex;
+    NSUInteger position = _position + 1;
+    if (position >= _count) { if (_repeatMode != LMRepeatAll) return -1; position = 0; }
+    return [[_order objectAtIndex:position] integerValue];
+}
 - (NSInteger)nextIndexAutomatically:(BOOL)automatic {
     if (_currentIndex < 0 || !_count) return -1;
     if (automatic && _repeatMode == LMRepeatOne) return _currentIndex;

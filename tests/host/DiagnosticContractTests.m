@@ -27,6 +27,15 @@ static int checks,failures;
 int main(void) {
     NSAutoreleasePool *pool=[[NSAutoreleasePool alloc] init];
     NSString *secret=@"OAuth 123456; Authorization: credential; https://example.org/?token=private; OTP 987654; lil peep";
+    NSError *underlying=[NSError errorWithDomain:NSOSStatusErrorDomain code:-12939 userInfo:[NSDictionary dictionaryWithObject:secret forKey:NSLocalizedDescriptionKey]];
+    NSError *playback=[NSError errorWithDomain:@"AVFoundationErrorDomain" code:-11800 userInfo:[NSDictionary dictionaryWithObjectsAndKeys:underlying,NSUnderlyingErrorKey,secret,NSLocalizedDescriptionKey,nil]];
+    NSString *summary=[LMDiagnosticReport playbackErrorSummary:playback];
+    CHECK([summary isEqual:@"AVFoundationErrorDomain: -11800\nNSOSStatusErrorDomain: -12939"]);
+    CHECK([summary rangeOfString:secret].location==NSNotFound);
+    CHECK([[LMDiagnosticReport playbackErrorSummary:[NSError errorWithDomain:secret code:308 userInfo:nil]] isEqual:@"Other: 308"]);
+    CHECK([[LMDiagnosticReport playbackErrorSummary:nil] isEqual:@""]);
+    NSError *deep=underlying;for(int i=0;i<20;i++)deep=[NSError errorWithDomain:@"LocalMusic.Transport" code:i userInfo:[NSDictionary dictionaryWithObject:deep forKey:NSUnderlyingErrorKey]];
+    CHECK([[[LMDiagnosticReport playbackErrorSummary:deep] componentsSeparatedByString:@"\n"] count]==6);
     NSException *exception=[FixtureException exceptionWithName:@"NSRangeException" reason:secret userInfo:[NSDictionary dictionaryWithObject:secret forKey:@"token"]];
     NSDictionary *image=[NSDictionary dictionaryWithObjectsAndKeys:@"0x4000",@"base",@"0x2000",@"slide",@"0123456789abcdef0123456789abcdef",@"uuid",secret,@"path",nil];
     NSDictionary *r=[LMDiagnosticReport reportForException:exception buildIdentifier:@"0.2.2" imageRecord:image];

@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>PreferenceSpecifiers</key>
+	<array>
+		<dict>
+			<key>FooterText</key>
+			<string>Clear Cache runs when you return to the app. Currently playing files are removed after playback releases them.</string>
+			<key>Title</key>
+			<string>Media Cache</string>
+			<key>Type</key>
+			<string>PSGroupSpecifier</string>
+		</dict>
+		<dict>
+			<key>DefaultValue</key>
+			<integer>128</integer>
+			<key>Key</key>
+			<string>LMCacheLimitMB</string>
+			<key>Title</key>
+			<string>Cache Capacity</string>
+			<key>Titles</key>
+			<array>
+				<string>Off</string>
+				<string>32 MB</string>
+				<string>64 MB</string>
+				<string>128 MB</string>
+				<string>256 MB</string>
+			</array>
+			<key>Type</key>
+			<string>PSMultiValueSpecifier</string>
+			<key>Values</key>
+			<array>
+				<integer>0</integer>
+				<integer>32</integer>
+				<integer>64</integer>
+				<integer>128</integer>
+				<integer>256</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>DefaultValue</key>
+			<true/>
+			<key>Key</key>
+			<string>LMPrefetchNext</string>
+			<key>Title</key>
+			<string>Prefetch Next Track</string>
+			<key>Type</key>
+			<string>PSToggleSwitchSpecifier</string>
+		</dict>
+		<dict>
+			<key>DefaultValue</key>
+			<false/>
+			<key>Key</key>
+			<string>LMClearCache</string>
+			<key>Title</key>
+			<string>Clear Cache on Return</string>
+			<key>Type</key>
+			<string>PSToggleSwitchSpecifier</string>
+		</dict>
+	</array>
+	<key>StringsTable</key>
+	<string>Root</string>
+</dict>
+</plist>

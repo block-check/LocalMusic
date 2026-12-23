@@ -161,9 +161,23 @@ static void ShuffledAppend(void) {
         NSInteger selected=restored.currentIndex;restored.shuffled=NO;CHECK(restored.currentIndex==selected,"shuffle toggle retains selected original index after append");
     }
 }
+static void PrefetchLookahead(void) {
+    CHECK([Queue(0,0) peekNextIndexAutomatically:YES]==-1,"empty queue has no prefetch target");
+    for(NSInteger shuffle=0;shuffle<2;shuffle++)for(NSInteger repeat=0;repeat<3;repeat++) {
+        LMPlaybackQueue *q=Queue(5,2);q.shuffled=shuffle;q.repeatMode=repeat;
+        for(NSInteger step=0;step<8;step++) {
+            NSDictionary *before=q.sessionState;
+            NSInteger target=[q peekNextIndexAutomatically:YES];
+            CHECK([q.sessionState isEqual:before] && [q peekNextIndexAutomatically:YES]==target,"repeated lookahead cannot advance or reshuffle history");
+            CHECK([q nextIndexAutomatically:YES]==target,"prefetch target matches actual automatic next in every repeat/shuffle mode");
+        }
+        NSInteger manual=[q peekNextIndexAutomatically:NO];
+        CHECK(manual==[q nextIndexAutomatically:NO],"manual lookahead also matches next when repeat-one is enabled");
+    }
+}
 int main(void) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-    Linear(); Repeats(); EmptyAndSingleton(); Shuffle(); PreviousRestartsCurrentTrack(); WaveAppend(); ShuffledAppend();
+    Linear(); Repeats(); EmptyAndSingleton(); Shuffle(); PreviousRestartsCurrentTrack(); WaveAppend(); ShuffledAppend(); PrefetchLookahead();
     printf("Queue contract checks: %d, failures: %d\n", checks, failures);
     [pool drain]; return failures ? 1 : 0;
 }

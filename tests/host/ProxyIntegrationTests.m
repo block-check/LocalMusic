@@ -2,6 +2,8 @@
 #import "LMStreamProxy.h"
 #import "LMAPIClient.h"
 #import "LMHTTPTransport.h"
+#import "LMDiskCache.h"
+#import "LMCredentials.h"
 #include "LMTransportRules.h"
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -12,6 +14,17 @@
 #include <signal.h>
 #include <Block.h>
 #include <execinfo.h>
+
+static LMDiskCache *fixtureCache;
+static NSString *fixtureToken=@"proxy-cache-fixture-only";
+@implementation LMDiskCache (ProxyFixture)
++ (LMDiskCache *)sharedCache { return fixtureCache; }
+@end
+@implementation LMCredentials
++ (NSString *)token { return fixtureToken; }
++ (BOOL)setToken:(NSString *)token error:(NSError **)error {(void)error;fixtureToken=token;return YES;}
++ (void)deleteToken { fixtureToken=nil; }
+@end
 
 static NSObject *lock;
 static NSString *mode;
@@ -91,14 +104,20 @@ static void CrashTrace(int number) { void *frames[64]; int count = backtrace(fra
 @end
 
 @implementation LMHTTPTransport
++ (void)allowMediaRedirectsForRequest:(NSMutableURLRequest *)request { [NSURLProtocol setProperty:[NSNumber numberWithBool:YES] forKey:@"ProxyFixture.MediaRedirects" inRequest:request]; }
 + (BOOL)streamRequest:(NSURLRequest *)request response:(BOOL (^)(NSHTTPURLResponse *))response data:(BOOL (^)(NSData *))data cancelled:(BOOL (^)(void))cancelled error:(NSError **)error {
     NSString *fixture;
     @synchronized(lock) { fixture = [[mode copy] autorelease]; [requests addObject:[[request copy] autorelease]]; }
+    if([fixture isEqual:@"transport-error"] || [fixture isEqual:@"unknown-error"]) {
+        if(error)*error=[NSError errorWithDomain:[fixture isEqual:@"unknown-error"]?@"PRIVATE-DOMAIN":@"LocalMusic.Transport" code:308 userInfo:[NSDictionary dictionaryWithObjectsAndKeys:@"PRIVATE https://host/PRIVATE?signature=PRIVATE",NSLocalizedDescriptionKey,@"OAuth PRIVATE",@"Authorization",nil]];
+        return NO;
+    }
     NSMutableDictionary *headers = [NSMutableDictionary dictionaryWithObjectsAndKeys:@"audio/mpeg", @"Content-Type", @"10", @"Content-Length", @"bytes", @"Accept-Ranges", nil];
     NSInteger status = 200;
     NSString *body = @"HELLOWORLD";
     NSString *range = [request valueForHTTPHeaderField:@"Range"];
     if ([range isEqualToString:@"bytes=0-1"]) { status = 206; body = @"HE"; [headers setObject:@"bytes 0-1/10" forKey:@"Content-Range"]; }
+    else if ([range isEqualToString:@"bytes=0-9"]) { status = 206; [headers setObject:@"bytes 0-9/10" forKey:@"Content-Range"]; }
     else if ([range isEqualToString:@"bytes=5-9"]) { status = 206; body = @"WORLD"; [headers setObject:@"bytes 5-9/10" forKey:@"Content-Range"]; }
     else if ([range isEqualToString:@"bytes=-3"]) { status = 206; body = @"RLD"; [headers setObject:@"bytes 7-9/10" forKey:@"Content-Range"]; }
     [headers setObject:[NSString stringWithFormat:@"%lu", (unsigned long)[body length]] forKey:@"Content-Length"];
@@ -106,7 +125,14 @@ static void CrashTrace(int number) { void *frames[64]; int count = backtrace(fra
     if ([fixture isEqualToString:@"badlength"]) { status = 206; [headers setObject:@"bytes 0-9/10" forKey:@"Content-Range"]; [headers setObject:@"2" forKey:@"Content-Length"]; }
     if ([fixture isEqualToString:@"416"]) { status = 416; [headers setObject:@"bytes */10" forKey:@"Content-Range"]; }
     NSHTTPURLResponse *reply = [[[NSHTTPURLResponse alloc] initWithURL:request.URL statusCode:status HTTPVersion:@"HTTP/1.1" headerFields:headers] autorelease];
+    if ([fixture isEqual:@"clear-before-response"]) [fixtureCache clear];
     if (!response(reply)) return NO;
+    if([fixture isEqual:@"partialbody"] || [fixture isEqual:@"truncated"] || [fixture isEqual:@"clear-mid"]) {
+        if(!data([@"HELLO" dataUsingEncoding:NSASCIIStringEncoding]))return NO;
+        if([fixture isEqual:@"partialbody"])return YES;
+        if([fixture isEqual:@"truncated"]){if(error)*error=[NSError errorWithDomain:@"LocalMusic.Transport" code:20 userInfo:nil];return NO;}
+        [fixtureCache clear];return data([@"WORLD" dataUsingEncoding:NSASCIIStringEncoding]);
+    }
     if ([fixture isEqualToString:@"progressive"] || [fixture isEqualToString:@"slow"]) {
         if (!data([@"HELLO" dataUsingEncoding:NSASCIIStringEncoding])) return NO;
         @synchronized(lock) { ++dataCallbacks; }
@@ -344,11 +370,55 @@ static void TestSignedURLRefresh(void) {
     CHECK(!invalid && error, "empty refresh track ID rejected safely"); [invalid release];
 }
 
+static LMStreamProxy *CacheProxy(void) {
+    NSError *error=nil;LMStreamProxy *proxy=[[LMStreamProxy alloc] initWithTrackID:@"fixture-track" initialURL:[NSURL URLWithString:@"https://test.storage.yandex.net/cache.mp3"] error:&error];
+    CHECK(proxy && !error,"track proxy initializes for actual disk-cache tee");return proxy;
+}
+static void TestDiskCacheTeeAndErrors(void) {
+    NSString *key=[LMDiskCache keyForKind:@"audio" identifier:@"fixture-track" accountToken:fixtureToken];
+    for(NSString *range in [NSArray arrayWithObjects:@"",@"Range: bytes=0-9\r\n",nil]) {
+        [fixtureCache clear];Mode(@"normal");LMStreamProxy *proxy=CacheProxy();NSString *reply=Exchange(proxy,Request(proxy,@"GET",range));
+        CHECK([reply hasSuffix:@"HELLOWORLD"],"complete200 or whole206 reaches local client");
+        NSData *bytes=[fixtureCache dataForKey:key maxBytes:20];
+        CHECK(bytes && [[[NSString alloc] initWithData:bytes encoding:NSASCIIStringEncoding] autorelease] && [bytes isEqual:[@"HELLOWORLD" dataUsingEncoding:NSASCIIStringEncoding]],"complete200 or whole206 promotes exact bytes into real disk cache");
+        CHECK(!proxy.lastError,"successful full media transfer has no proxy error");
+        @synchronized(lock){NSURLRequest *request=[requests lastObject];CHECK([[NSURLProtocol propertyForKey:@"ProxyFixture.MediaRedirects" inRequest:request] boolValue] && ![request valueForHTTPHeaderField:@"Authorization"],"proxy opts into media redirects without OAuth");}
+        Finish(proxy);
+    }
+    LMStreamProxy *proxy=nil;
+    for(NSString *range in [NSArray arrayWithObjects:@"Range: bytes=0-1\r\n",@"Range: bytes=5-9\r\n",nil]) {
+        [fixtureCache clear];Mode(@"normal");proxy=CacheProxy();
+        NSString *reply=Exchange(proxy,Request(proxy,@"GET",range));
+        CHECK(Contains(reply,@"206 Partial Content"),"probe and seek ranges still relay partial media");
+        CHECK(![fixtureCache fileURLForKey:key],"probe and seek partial206 never promote as full audio");Finish(proxy);
+    }
+    for(NSString *fixture in [NSArray arrayWithObjects:@"partialbody",@"truncated",@"clear-mid",@"clear-before-response",nil]) {
+        [fixtureCache clear];Mode(fixture);proxy=CacheProxy();NSUInteger generation=fixtureCache.generation;
+        NSString *reply=Exchange(proxy,Request(proxy,@"GET",nil));CHECK(Contains(reply,@"200 OK") && Contains(reply,@"HELLO"),"incomplete or invalidated transfer still exercises real local relay");
+        CHECK(![fixtureCache fileURLForKey:key],"partial truncated and cleared-generation writers do not promote");
+        if([fixture isEqual:@"clear-mid"] || [fixture isEqual:@"clear-before-response"])CHECK(fixtureCache.generation>generation && [reply hasSuffix:@"HELLOWORLD"] && !proxy.lastError,"clear before headers or during playback prevents stale writer repopulation without breaking relay");
+        else CHECK(proxy.lastError!=nil,"incomplete transfer records diagnostic proxy error");
+        Finish(proxy);
+    }
+    [fixtureCache clear];Mode(@"slow");proxy=CacheProxy();int fd=Connect(proxy);CHECK(Send(fd,Request(proxy,@"GET",nil)),"cancellable cache tee request starts");
+    NSMutableData *received=[NSMutableData data];char buffer[1024];
+    while(YES){ssize_t n=recv(fd,buffer,sizeof(buffer),0);if(n<=0)break;[received appendBytes:buffer length:n];NSString *part=[[[NSString alloc] initWithData:received encoding:NSASCIIStringEncoding] autorelease];if(Contains(part,@"HELLO"))break;}
+    [proxy stop];Read(fd);close(fd);usleep(150000);CHECK(![fixtureCache fileURLForKey:key],"cancelled half-written audio never promotes");Finish(proxy);
+    for(NSString *fixture in [NSArray arrayWithObjects:@"transport-error",@"unknown-error",nil]) {
+        [fixtureCache clear];Mode(fixture);proxy=CacheProxy();NSString *reply=Exchange(proxy,Request(proxy,@"GET",nil));NSError *error=proxy.lastError,*cause=[error.userInfo objectForKey:NSUnderlyingErrorKey];
+        CHECK(Contains(reply,@"502") && error && cause.code==308,"upstream failure produces502 and retains underlying status code");
+        CHECK([cause.domain isEqual:[fixture isEqual:@"unknown-error"]?@"LocalMusic.StreamCause":@"LocalMusic.Transport"],"upstream error domain is allowlisted or replaced with safe category");
+        CHECK([[error.userInfo description] rangeOfString:@"PRIVATE"].location==NSNotFound && !cause.userInfo.count,"proxy error strips original URL body auth headers and arbitrary domain");
+        CHECK(![fixtureCache fileURLForKey:key],"transport failure cannot create cached audio");Finish(proxy);
+    }
+}
 int main(void) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init]; signal(SIGPIPE, SIG_IGN); signal(SIGSEGV, CrashTrace);
     lock = [[NSObject alloc] init]; requests = [[NSMutableArray alloc] init];
-    TestProgressive(); TestRangesAndHead(); TestLocalRejections(); TestFragmentedRequestAndOrigins(); TestConcurrencyAndStop(); TestSignedURLRefresh();
+    char template[]="/tmp/localmusic-proxy-cache-XXXXXX";char *temporary=mkdtemp(template);CHECK(temporary!=NULL,"isolated proxy cache directory created");
+    NSString *cacheDirectory=[NSString stringWithUTF8String:temporary];fixtureCache=[[LMDiskCache alloc] initWithDirectory:cacheDirectory byteLimit:1024*1024];CHECK(fixtureCache!=nil,"real test disk cache initializes without host-home access");
+    TestDiskCacheTeeAndErrors(); TestProgressive(); TestRangesAndHead(); TestLocalRejections(); TestFragmentedRequestAndOrigins(); TestConcurrencyAndStop(); TestSignedURLRefresh();
     printf("Proxy integration: %d checks, %d failures\n", checks, failures);
-    usleep(100000); [requests release]; [lock release]; [pool drain];
+    usleep(100000); [fixtureCache clear]; [fixtureCache release]; fixtureCache=nil; [[NSFileManager defaultManager] removeItemAtPath:cacheDirectory error:NULL]; [requests release]; [lock release]; [pool drain];
     return failures ? 1 : 0;
 }

@@ -7,6 +7,7 @@
 #import "LMVisualAssets.h"
 #import "LMDiagnosticReport.h"
 #import "LMContentClient.h"
+#import "LMTrackPrefetcher.h"
 
 @interface LMNavigationController : UINavigationController
 @end
@@ -44,6 +45,7 @@
 
 - (void)applicationDidReceiveMemoryWarning:(UIApplication *)application {
     (void)application;
+    [[LMTrackPrefetcher sharedPrefetcher] cancel];
     [[LMContentClient sharedClient] purgePlayerCache];
 }
 

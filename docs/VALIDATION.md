@@ -289,3 +289,33 @@ Before the user logged out, a read-only music-only token and actual production
 TLS/AppCA successfully reached the singular `music-lyric.s3-private.mds.yandex.net`
 resource. Its parsed59-character/two-line LRC may be a placeholder; complete
 song lyrics are not declared verified. No account mutation was performed.
+
+
+## Release 0.2.9
+
+IPA: `build/releases/LocalMusic-0.2.9.ipa`, 803809 bytes. SHA256:
+`60339b09d40093a22ba7253d03450247f71f9797e7c76b52c3eea2a095373ac0`.
+Version/build0.2.9/11, ARMv7/iOS6.0; SHA1 and SHA256 CodeDirectory207 pages
+verified. Settings.bundle, music-only scope, feature classes, license notices
+and every application/source input hash were checked against this exact IPA.
+
+Full local suite passed (`build/release-0.2.9-tests.log`): Python81, Parser151,
+API221, Credentials30, OAuth134, Diagnostics110, DiskCache609, Content233,
+Catalog47, Prefetch33, Queue6549, Session76, Download44, Audio24, Library49,
+Proxy239, Transport154, ConnectedSearch198/22 cases, ConnectedLyrics257/30 cases.
+Cache accounting includes completed files and open temporary writers; ordinary
+append is constant-time. Partial files, stale generations, account changes,
+clearing before headers/midstream and canceled work cannot promote audio.
+
+SDK compilation succeeded. Initial targeted transport/proxy/online/queue/diagnostic
+analysis passed; final Online scheduling/pin fixes were clean. Content exceeded
+a60s analyzer budget; its longer retry and the final Proxy/cache analysis were
+externally terminated with exit143. No complete all-source analysis pass is
+claimed. All functional contracts passed after the final source freeze.
+
+The pre-fix authenticated production transport resolved audio then returned
+HTTP308 with zero bytes. Post-fix account retesting was rejected by automatic
+approval review because retained-token reuse after the prior logout lacked
+renewed authorization. No successful live redirect playback or physical iPhone
+run of0.2.9 is claimed. The diagnostic client was rebuilt without loading a token
+or making account requests. UIKit, Settings and AVPlayer need phone feedback.

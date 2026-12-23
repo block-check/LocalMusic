@@ -14,6 +14,8 @@
 #import "LMDiagnosticReport.h"
 #import "LMContentClient.h"
 #import "LMPlaybackSession.h"
+#import "LMDiskCache.h"
+#import "LMTrackPrefetcher.h"
 #include <math.h>
 #import <MediaPlayer/MediaPlayer.h>
 #import <dispatch/dispatch.h>
@@ -31,6 +33,9 @@ static NSString *LMAccountCaptionText(id value) {
 @implementation LMOnlineController
 - (void)viewDidLoad {
     [super viewDidLoad];
+    [[NSUserDefaults standardUserDefaults] registerDefaults:[NSDictionary dictionaryWithObjectsAndKeys:
+        @128, @"LMCacheLimitMB", [NSNumber numberWithBool:YES], @"LMPrefetchNext", [NSNumber numberWithBool:NO], @"LMClearCache", nil]];
+    [self applyCacheSettings:nil];
     self.title = @"Yandex Music";
     _queueIndex = -1;
     _results = [[NSArray alloc] init];
@@ -93,6 +98,7 @@ static NSString *LMAccountCaptionText(id value) {
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(accountAuthorized:) name:@"LMAccountAuthorized" object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(deviceOrientationChanged:) name:UIDeviceOrientationDidChangeNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(deviceOrientationChanged:) name:UIApplicationDidBecomeActiveNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(applyCacheSettings:) name:UIApplicationDidBecomeActiveNotification object:nil];
     _ownsOrientationNotifications = ![[UIDevice currentDevice] isGeneratingDeviceOrientationNotifications];
     if (_ownsOrientationNotifications) [[UIDevice currentDevice] beginGeneratingDeviceOrientationNotifications];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(persistSessionNotification:) name:UIApplicationDidEnterBackgroundNotification object:nil];
@@ -163,6 +169,62 @@ static NSString *LMAccountCaptionText(id value) {
     UIAlertView *alert = [[[UIAlertView alloc] initWithTitle:@"Playback Error" message:message
         delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] autorelease];
     [alert show];
+}
+- (void)applyCacheSettings:(NSNotification *)notification {
+    (void)notification;
+    NSUserDefaults *settings = [NSUserDefaults standardUserDefaults]; [settings synchronize];
+    NSInteger megabytes = [settings integerForKey:@"LMCacheLimitMB"];
+    if (megabytes != 0 && megabytes != 32 && megabytes != 64 && megabytes != 128 && megabytes != 256) megabytes = 128;
+    BOOL clear = [settings boolForKey:@"LMClearCache"];
+    [self cancelPendingPrefetch];
+    NSUInteger configurationSerial = _prefetchScheduleSerial;
+    if (clear) {
+        [settings setBool:NO forKey:@"LMClearCache"]; [settings synchronize];
+        [[LMContentClient sharedClient] purgePlayerCache];
+    }
+    static dispatch_queue_t maintenance;
+    @synchronized([LMOnlineController class]) { if (!maintenance) maintenance = dispatch_queue_create("org.localmusic.cache-maintenance", NULL); }
+    dispatch_async(maintenance, ^{
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+        LMDiskCache *cache = [LMDiskCache sharedCache];
+        cache.byteLimit = (unsigned long long)megabytes * 1024 * 1024;
+        if (clear) [cache clear];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (configurationSerial != _prefetchScheduleSerial) return;
+            if (clear) _message.text = @"Cache cleared. The current playing file is released after playback.";
+            else [self prefetchNextTrack];
+        });
+        [pool drain];
+    });
+}
+- (void)clearMediaCache {
+    [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"LMClearCache"];
+    [self applyCacheSettings:nil];
+}
+- (void)cancelPendingPrefetch {
+    ++_prefetchScheduleSerial;
+    [[LMTrackPrefetcher sharedPrefetcher] cancel];
+}
+- (void)didReceiveMemoryWarning {
+    [super didReceiveMemoryWarning];
+    [self cancelPendingPrefetch];
+}
+- (void)prefetchNextTrack {
+    if (_streamRequest || _player.currentItem.status != AVPlayerItemStatusReadyToPlay ||
+        ![[NSUserDefaults standardUserDefaults] boolForKey:@"LMPrefetchNext"]) return;
+    NSUInteger generation = _playGeneration, schedule = ++_prefetchScheduleSerial;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        if (generation != _playGeneration || schedule != _prefetchScheduleSerial || _streamRequest || _player.rate <= 0 ||
+            _player.currentItem.status != AVPlayerItemStatusReadyToPlay ||
+            ![[NSUserDefaults standardUserDefaults] boolForKey:@"LMPrefetchNext"]) return;
+        NSInteger next = [_playbackQueue peekNextIndexAutomatically:YES];
+        if (next >= 0 && next != _queueIndex && (NSUInteger)next < _queue.count)
+            [[LMTrackPrefetcher sharedPrefetcher] prefetchTrack:[_queue objectAtIndex:(NSUInteger)next]];
+        else [self cancelPendingPrefetch];
+    });
+}
+- (void)releaseCachedAudio {
+    if (_pinnedAudioKey) { [[LMDiskCache sharedCache] unpinKey:_pinnedAudioKey]; [_pinnedAudioKey release]; _pinnedAudioKey = nil; }
 }
 - (void)showTracks:(id)tracks {
     [self showItems:tracks kind:@"tracks"];
@@ -265,7 +327,7 @@ static NSString *LMAccountCaptionText(id value) {
 }
 - (void)account {
     NSString *signIn = [[LMCredentials token] length] ? @"Switch Account" : @"Sign In with Yandex";
-    UIActionSheet *menu = [[[UIActionSheet alloc] initWithTitle:(_accountCaption ?: @"Account") delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:signIn, @"Enter OAuth Token", @"Sign Out", @"Diagnostics", nil] autorelease];
+    UIActionSheet *menu = [[[UIActionSheet alloc] initWithTitle:(_accountCaption ?: @"Account") delegate:self cancelButtonTitle:nil destructiveButtonTitle:nil otherButtonTitles:signIn, @"Enter OAuth Token", @"Sign Out", @"Diagnostics", @"Clear Cache", nil] autorelease];
     menu.tag = 100; [self presentMenu:menu];
 }
 - (void)presentMenu:(UIActionSheet *)menu {
@@ -306,6 +368,7 @@ static NSString *LMAccountCaptionText(id value) {
     [self loadAccountAndLikes:YES];
 }
 - (void)resetAccountState {
+    [self cancelPendingPrefetch];
     [self invalidateWaveRequest];
     [LMPlaybackSession deleteFromDirectory:[LMPlaybackSession defaultDirectory] error:NULL];
     _resumePending = NO; _resumeSeekInFlight = NO; _resumePosition = 0;
@@ -324,6 +387,8 @@ static NSString *LMAccountCaptionText(id value) {
     [_player pause];
     [self stopObservingItem];
     [_player replaceCurrentItemWithPlayerItem:nil];
+    [self releaseCachedAudio];
+    [[LMDiskCache sharedCache] clear];
     if (_player) [[NSNotificationCenter defaultCenter] postNotificationName:@"LMNowPlayingChanged" object:nil userInfo:[NSDictionary dictionaryWithObject:_player forKey:@"player"]];
     [_proxy stop]; [_proxy release]; _proxy = nil;
     [_queue release]; _queue = nil; _queueIndex = -1;
@@ -429,6 +494,7 @@ static NSString *LMAccountCaptionText(id value) {
             LMDiagnosticsController *controller = [[[LMDiagnosticsController alloc] init] autorelease];
             [self.navigationController pushViewController:controller animated:YES];
         }
+        else if (buttonIndex == 4) [self clearMediaCache];
         return;
     }
     if (buttonIndex == 0) [self liked];
@@ -453,6 +519,7 @@ static NSString *LMAccountCaptionText(id value) {
     _shuffleButton.tintColor = shuffled ? [UIColor colorWithRed:0.11 green:0.45 blue:0.75 alpha:1] : [UIColor lightGrayColor];
     _shuffleButton.accessibilityValue = shuffled ? @"On" : @"Off";
     if (!_streamRequest && _player.currentItem.status == AVPlayerItemStatusReadyToPlay) [self showQueueStatus];
+    [self prefetchNextTrack];
 }
 - (void)showQueueStatus {
     self.navigationItem.prompt = [_queue count] && _queueIndex >= 0 ?
@@ -551,6 +618,7 @@ static NSString *LMAccountCaptionText(id value) {
 }
 - (void)playIndex:(NSInteger)index {
     if (index < 0 || (NSUInteger)index >= [_queue count]) return;
+    [self cancelPendingPrefetch];
     [self invalidateWaveRequest];
     NSDictionary *selectedTrack = [_queue objectAtIndex:index];
     BOOL restoring = _resumePending && !_player.currentItem && index == _queueIndex &&
@@ -563,6 +631,22 @@ static NSString *LMAccountCaptionText(id value) {
     NSUInteger generation = ++_playGeneration;
     if (_resumePending) _resumeGeneration = generation;
     [self cancelStreamRequest];
+    NSString *account = [LMCredentials token];
+    NSString *cacheKey = account.length && [[NSUserDefaults standardUserDefaults] integerForKey:@"LMCacheLimitMB"] > 0 ?
+        [LMDiskCache keyForKind:@"audio" identifier:[LMPlaybackQueue canonicalTrackID:track] accountToken:account] : nil;
+    LMDiskCache *cache = [LMDiskCache sharedCache];
+    NSURL *cachedFile = nil;
+    @synchronized(cache) {
+        [cache pinKey:cacheKey];
+        cachedFile = [[[cache fileURLForKey:cacheKey] retain] autorelease];
+    }
+    if (cachedFile) {
+        [_player pause]; [self stopObservingItem]; [_player replaceCurrentItemWithPlayerItem:nil];
+        [self releaseCachedAudio]; _pinnedAudioKey = [cacheKey copy];
+        [_proxy stop]; [_proxy release]; _proxy = nil;
+        [self playLocalFile:cachedFile track:track]; return;
+    }
+    [cache unpinKey:cacheKey];
     _message.text = @"Preparing stream…";
     self.navigationItem.prompt = @"Preparing stream…";
     _streamRequest = [[[LMAPIClient sharedClient] streamURLForTrackID:LMText([track objectForKey:@"id"]) completion:^(id result, NSError *error) {
@@ -574,6 +658,7 @@ static NSString *LMAccountCaptionText(id value) {
         LMStreamProxy *nextProxy = [[LMStreamProxy alloc] initWithTrackID:LMText([track objectForKey:@"id"]) initialURL:result error:&proxyError];
         if (!nextProxy) { [self playbackError:proxyError]; return; }
         [_player pause];
+        [self stopObservingItem]; [_player replaceCurrentItemWithPlayerItem:nil]; [self releaseCachedAudio];
         [_proxy stop]; [_proxy release]; _proxy = nextProxy;
         [self playLocalFile:_proxy.localURL track:track];
     }] retain];
@@ -631,6 +716,7 @@ static NSString *LMAccountCaptionText(id value) {
     [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo = [NSDictionary dictionaryWithObject:LMText([track objectForKey:@"title"]) forKey:MPMediaItemPropertyTitle];
     [self savePlaybackSession];
     [self maybePresentLandscapePlayer];
+    [self prefetchNextTrack];
 }
 - (void)restorePlaybackSession {
     NSDictionary *snapshot = [LMPlaybackSession loadFromDirectory:[LMPlaybackSession defaultDirectory] error:NULL];
@@ -763,9 +849,25 @@ static NSString *LMAccountCaptionText(id value) {
 }
 - (void)playerItemStatusChanged:(AVPlayerItem *)item {
     if (item != _player.currentItem) return;
-    if (item.status == AVPlayerItemStatusFailed) { [_player pause]; _playButton.title = @"Play"; [self playbackError:item.error]; }
+    if (item.status == AVPlayerItemStatusFailed) {
+        [_player pause]; _playButton.title = @"Play";
+        [self cancelPendingPrefetch];
+        NSError *stream = _proxy.lastError;
+        NSString *codes = [LMDiagnosticReport playbackErrorSummary:item.error];
+        NSString *upstream = [LMDiagnosticReport playbackErrorSummary:stream];
+        if (upstream.length) codes = [codes stringByAppendingFormat:@"\n%@", upstream];
+        NSArray *events = item.errorLog.events;
+        if (events.count) {
+            AVPlayerItemErrorLogEvent *event = [events lastObject];
+            NSError *logError = [NSError errorWithDomain:event.errorDomain ?: @"Other" code:event.errorStatusCode userInfo:nil];
+            codes = [codes stringByAppendingFormat:@"\n%@", [LMDiagnosticReport playbackErrorSummary:logError]];
+        }
+        NSString *message = [NSString stringWithFormat:@"%@\n%@", stream.localizedDescription ?: @"The audio stream could not be played.", codes];
+        [self playbackError:[NSError errorWithDomain:@"LocalMusic.Playback" code:item.error.code userInfo:[NSDictionary dictionaryWithObject:message forKey:NSLocalizedDescriptionKey]]];
+    }
     else if (item.status == AVPlayerItemStatusReadyToPlay && !_streamRequest) {
         [self showQueueStatus];
+        [self prefetchNextTrack];
         if (_resumePending && _resumeGeneration == _playGeneration) [self beginRestoredSeek:item];
     }
 }
@@ -780,6 +882,7 @@ static NSString *LMAccountCaptionText(id value) {
     else [self resumeOnline];
 }
 - (void)pauseOnline {
+    [self cancelPendingPrefetch];
     [self invalidateWaveRequest];
     ++_playGeneration; _resumeSeekInFlight = NO;
     [self cancelStreamRequest]; [_player.currentItem cancelPendingSeeks];
@@ -802,6 +905,7 @@ static NSString *LMAccountCaptionText(id value) {
     } else [_player play];
     _playButton.title = @"Pause";
     [self savePlaybackSession];
+    [self prefetchNextTrack];
 }
 - (void)previous {
     [self dismissKeyboard];
@@ -895,6 +999,7 @@ static NSString *LMAccountCaptionText(id value) {
     [_search resignFirstResponder];
 }
 - (void)dealloc {
+    [self cancelPendingPrefetch];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     if (_ownsOrientationNotifications) [[UIDevice currentDevice] endGeneratingDeviceOrientationNotifications];
     _landscapeController.controls = nil; [_landscapeController release];
@@ -908,6 +1013,7 @@ static NSString *LMAccountCaptionText(id value) {
     [_activeMenu release];
     [self stopObservingItem];
     [_player pause]; [_player release];
+    [self releaseCachedAudio];
     [_proxy stop]; [_proxy release];
     [_download cancel]; [_download release];
     _search.delegate = nil;

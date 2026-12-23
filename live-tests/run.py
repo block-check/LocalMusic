@@ -20,7 +20,7 @@ def emit(value): print(json.dumps(value),flush=True)
 def build():
     sys.path.insert(0,str(ROOT/'tools'))
     spec=importlib.util.spec_from_file_location('live_mbedtls',ROOT/'tools/build_host_mbedtls.py');builder=importlib.util.module_from_spec(spec);spec.loader.exec_module(builder);library=builder.build()
-    names=['LMHTTPTransport.m','LMTransportRules.c','LMAPIClient.m','LMSearchJSON.m','LMSearchResults.m','LMContentClient.m','LMCatalogClient.m','LMOAuthClient.m','LMDiagnosticReport.m']
+    names=['LMStreamProxy.m','LMHTTPRules.c','LMHTTPTransport.m','LMTransportRules.c','LMAPIClient.m','LMSearchJSON.m','LMSearchResults.m','LMContentClient.m','LMDiskCache.m','LMCatalogClient.m','LMOAuthClient.m','LMDiagnosticReport.m']
     sources=[ROOT/'App'/name for name in names]+[ROOT/'live-tests/LiveClient.m',ROOT/'live-tests/QueuedMain.m']
     helper=ROOT/'live-tests/ReadOnlyChecks.m'
     if helper.exists():sources.append(helper)

@@ -58,7 +58,7 @@ def certificates(directory):
                 '-addext', 'basicConstraints=critical,CA:TRUE', '-addext', 'keyUsage=critical,keyCertSign,cRLSign')
     openssl('req', '-new', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'server.key',
             '-out', 'server.csr', '-subj', '/CN=api.music.yandex.net')
-    (directory / 'extensions').write_text('subjectAltName=DNS:api.music.yandex.net,DNS:oauth.yandex.ru,DNS:fixture.storage.yandex.net,DNS:avatars.yandex.net,DNS:music-lyrics.s3-private.mds.yandex.net,DNS:music-lyric.s3-private.mds.yandex.net,DNS:music-lyrics.s3.mds.yandex.net,DNS:storage.mds.yandex.net\n'
+    (directory / 'extensions').write_text('subjectAltName=DNS:api.music.yandex.net,DNS:oauth.yandex.ru,DNS:fixture.storage.yandex.net,DNS:alias.storage.yandex.net,DNS:avatars.yandex.net,DNS:music-lyrics.s3-private.mds.yandex.net,DNS:music-lyric.s3-private.mds.yandex.net,DNS:music-lyrics.s3.mds.yandex.net,DNS:storage.mds.yandex.net\n'
                                         'basicConstraints=critical,CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\n'
                                         'extendedKeyUsage=serverAuth\n')
     openssl('x509', '-req', '-in', 'server.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key', '-CAcreateserial',
@@ -130,7 +130,36 @@ class Fixture:
                     '/bad-status': b'HTTP/2 200 OK\r\nContent-Length: 0\r\n\r\n',
                     '/bad-header': b'HTTP/1.1 200 OK\r\nBad Name: value\r\nContent-Length: 0\r\n\r\n',
                 }
-                if path == '/tracks/123/lyrics?fixture=error-json':
+                if path.startswith('/media-redirect/'):
+                    mode = path.rsplit('/', 1)[-1]
+                    targets = {
+                        '307-relative': (307, '/partial'),
+                        '308-relative': (308, '/partial'),
+                        '308-alias': (308, 'https://alias.storage.yandex.net/partial'),
+                        'http': (308, 'http://fixture.storage.yandex.net/partial'),
+                        'userinfo': (308, 'https://private:fixture_secret@fixture.storage.yandex.net/partial'),
+                        'fragment': (308, 'https://fixture.storage.yandex.net/partial#fixture_secret'),
+                        'port': (308, 'https://fixture.storage.yandex.net:444/partial'),
+                        'api': (308, 'https://api.music.yandex.net/partial'),
+                        'oauth': (308, 'https://oauth.yandex.ru/token'),
+                        'evil': (308, 'https://fixture.storage.yandex.net.evil.example/partial'),
+                        'bad-cert': (308, 'https://wrong.music.yandex.net/partial'),
+                        '302': (302, '/partial'),
+                        'loop': (308, '/media-redirect/loop'),
+                        'cancel': (308, '/cancel-read'),
+                    }
+                    code, location = targets.get(mode, (308, '/partial'))
+                    fields = b'' if mode == 'missing' else b'Location: ' + location.encode() + b'\r\n'
+                    if mode == 'duplicate':
+                        fields += b'Location: /length\r\n'
+                    # Even a redirect response with actual body bytes must never
+                    # reach media response/data callbacks or the final byte count.
+                    secured.sendall(f'HTTP/1.1 {code} Redirect\r\n'.encode() + fields + b'Content-Length: 8\r\nX-Intermediate: fixture_secret\r\n\r\nREDIRECT')
+                elif path.startswith('/media-chain/'):
+                    remaining = int(path.rsplit('/', 1)[-1])
+                    target = '/partial' if remaining == 1 else f'/media-chain/{remaining-1}'
+                    secured.sendall(b'HTTP/1.1 308 Redirect\r\nLocation: '+target.encode()+b'\r\nContent-Length: 8\r\n\r\nREDIRECT')
+                elif path == '/tracks/123/lyrics?fixture=error-json':
                     body=b'{"error":{"name":"forbidden","message":"fixture-only"}}'
                     secured.sendall(b'HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: '+str(len(body)).encode()+b'\r\n\r\n'+body)
                 elif path == '/tracks/123/lyrics?fixture=error-large':
@@ -209,6 +238,60 @@ def run():
                 if result.returncode:
                     raise RuntimeError('Harness failed: ' + result.stderr)
                 return json.loads(result.stdout)
+            media = 'https://fixture.storage.yandex.net'
+            media_headers = {'Range': 'bytes=0-4', 'If-Range': '"fixture-validator"',
+                             'Accept': 'audio/mpeg', 'Cookie': 'fixture_secret',
+                             'Referer': 'https://private.example/fixture_secret',
+                             'X-Yandex-Music-Client': 'fixture_secret'}
+            for mode in ['307-relative', '308-relative', '308-alias']:
+                before = len(fixture.requests)
+                report = invoke('', url=media+'/media-redirect/'+mode, mediaRedirects=True, headers=media_headers)
+                check(report['success'] and report['status']==206 and report['responses']==1 and report['bytes']==5 and not report['intermediateHeader'],
+                      ('opted-in media redirect exposes only final response/body', mode, report))
+                wire = fixture.requests[before:]
+                check(len(wire)==2 and b'GET /partial HTTP/1.1\r\n' in wire[-1], ('media redirect makes exactly one bounded follow-up', mode))
+                check(all(b'range: bytes=0-4\r\n' in w.lower() and b'if-range: "fixture-validator"\r\n' in w.lower() and b'accept: audio/mpeg\r\n' in w.lower() for w in wire), 'Range If-Range Accept survive every media hop')
+                check(all(b'authorization:' not in w.lower() and b'cookie:' not in w.lower() and b'x-yandex-music-client:' not in w.lower() and b'referer:' not in w.lower() and b'fixture_secret' not in w for w in wire), 'no credential client or referer headers appear on redirect wires')
+                if mode=='308-alias':
+                    check(b'host: alias.storage.yandex.net\r\n' in wire[-1].lower(), 'cross-alias redirect reissues correct Host')
+            report=invoke('',url=media+'/media-redirect/308-relative',mediaRedirects=True,headers={'Range':'bytes=0-4'},abortHeaders=True)
+            check(not report['success'] and report['responses']==1 and report['status']==206 and report['bytes']==0 and not report['intermediateHeader'], 'HEAD-style consumer abort occurs only at final redirected headers')
+            for host in ['fixture.storage.yandex.net','api.music.yandex.net','avatars.yandex.net','music-lyrics.s3-private.mds.yandex.net']:
+                before=len(fixture.requests)
+                report=invoke('',url='https://'+host+'/media-redirect/308-relative')
+                check(not report['success'] and len(fixture.requests)==before+1,('all unmarked media API cover and lyrics requests reject redirect',host,report))
+            for host in ['api.music.yandex.net','avatars.yandex.net','music-lyrics.s3-private.mds.yandex.net']:
+                # Explicit marking cannot turn another request category into a
+                # media request: API is disallowed by origin, covers by host.
+                # Lyrics lives inside a media family; production callers never
+                # mark it. Its unmarked rejection is covered immediately above.
+                if host.startswith('music-lyrics.'):
+                    continue
+                before=len(fixture.requests)
+                report=invoke('',url='https://'+host+'/media-redirect/308-relative',mediaRedirects=True)
+                check(not report['success'] and len(fixture.requests)<=before+1,('marker cannot opt API or cover into redirects',host,report))
+            for mode in ['http','userinfo','fragment','port','api','oauth','evil','missing','duplicate','302','loop']:
+                before=len(fixture.requests)
+                report=invoke('',url=media+'/media-redirect/'+mode,mediaRedirects=True,headers={'Range':'bytes=0-4'})
+                check(not report['success'] and report['bytes']==0 and report['responses']==0,
+                      ('unsafe ambiguous unsupported or cyclic media redirect rejected without callbacks',mode,report))
+                check(len(fixture.requests)==before+1,('unsafe redirect never reaches its target',mode))
+            for hops in [3,4]:
+                before=len(fixture.requests)
+                report=invoke('',url=media+f'/media-chain/{hops}',mediaRedirects=True,headers={'Range':'bytes=0-4'})
+                check(report['success']==(hops==3),('three redirects allowed and fourth rejected',hops,report))
+                check(len(fixture.requests)-before==4,('redirect hop count bounded to initial plus three',hops))
+                check(report['responses']==(1 if hops==3 else 0) and report['bytes']==(5 if hops==3 else 0),'intermediate hop bodies never reach consumer')
+            report=invoke('',url=media+'/media-redirect/bad-cert',mediaRedirects=True)
+            check(not report['success'] and report['bytes']==0 and report['responses']==0,'new TLS hostname verified on redirected hop')
+            report=invoke('',url=media+'/media-redirect/cancel',mediaRedirects=True,cancelAfterElapsedMilliseconds=300)
+            check(not report['success'] and report['errorCode']==-999,'cancellation remains effective in redirected media body')
+            before=len(fixture.requests)
+            report=invoke('',url=media+'/media-redirect/308-relative',mediaRedirects=True,cancelled=True)
+            check(not report['success'] and len(fixture.requests)==before,'pre-cancelled marked media request never connects')
+            before=len(fixture.requests)
+            report=invoke('',url=media+'/media-redirect/308-relative',mediaRedirects=True,headers={'Authorization':'OAuth fixture_secret'})
+            check(not report['success'] and len(fixture.requests)==before,'media OAuth injection rejected before redirect origin request')
             client_header = {'X-Yandex-Music-Client': 'YandexMusicAndroid/24023621'}
             for path in ['/tracks/123/lyrics', '/tracks/123/lyrics?format=LRC&timeStamp=1&sign=fixture']:
                 report = invoke(path, headers=client_header)

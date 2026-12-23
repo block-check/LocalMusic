@@ -25,9 +25,9 @@ def main():
                '-I' + str(HOST / 'usr/lib/gcc/x86_64-linux-gnu/13/include'),
                '-I' + str(ROOT / 'App'),
                '-L' + str(HOST / 'usr/lib'), '-L' + str(HOST / 'usr/lib/x86_64-linux-gnu'),
-               str(ROOT / 'App/LMContentClient.m'), str(ROOT / 'App/LMTransportRules.c'),
+               str(ROOT / 'App/LMContentClient.m'), str(ROOT / 'App/LMDiskCache.m'), str(ROOT / 'App/LMTransportRules.c'),
                str(ROOT / 'tests/host/ContentContractTests.m'),
-               '-lBlocksRuntime', '-lgnustep-base', '-lobjc', '-l:libcrypto.so.3',
+               '-lBlocksRuntime', '-lgnustep-base', '-lobjc', '-l:libcrypto.so.3', '-ldl',
                '-o', str(output)]
     subprocess.run(command, env=host_env, check=True)
     subprocess.run([str(output)], env=host_env, check=True)

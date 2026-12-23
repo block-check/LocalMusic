@@ -24,6 +24,13 @@
 - Restore the last track/queue paused without opening Player on startup.
 - New selections must supersede stalled preparation. My Wave appends history.
 - Local Music is optional behind `--local-library`, excluded by default.
+- Media redirects are explicit: only streaming307/308, at most three hops,
+  validated HTTPS media families and fresh credential-free request headers.
+  Do not enable this flag for API/OAuth, cover or lyrics requests.
+- Cache/audio prefetch must stay bounded and optional. Never cache partial audio
+  as complete, advance the queue for lookahead, or let old writers refill a
+  cleared cache. Keep disk I/O off the UI thread and invalidate delayed prefetch
+  scheduling as well as running jobs on cancel/clear/memory pressure.
 - Emulator work was canceled by the user. Do not start/resume QEMU or prepare
   more emulator tooling unless explicitly requested. Preserve existing guests.
 
