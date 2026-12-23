@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #import "LMContentClient.h"
+#import "LMArtworkLoader.h"
 #import "LMHTTPTransport.h"
 #import "LMCredentials.h"
 #import "LMDiskCache.h"
@@ -438,9 +439,39 @@ static void TestDiskContent(void) {
     CHECK(requests.count==before && !result,"no token denies disk lyrics without network");
     [client release];[cache release];[[NSFileManager defaultManager] removeItemAtPath:directory error:NULL];Reset();
 }
+static void TestArtworkLifecycle(void) {
+    Reset();
+    LMContentClient *client=[[LMContentClient alloc] initWithCache:nil];
+    LMArtworkLoader *loader=[[LMArtworkLoader alloc] initWithClient:client];
+    __block id result=nil;__block NSError *failure=nil;__block NSUInteger callbacks=0;
+    LMAPICompletion completion=^(id value,NSError *error){[result release];result=[value retain];[failure release];failure=[error retain];callbacks++;};
+    NSString *a=@"avatars.yandex.net/current-A/%%",*b=@"avatars.yandex.net/current-B/%%";
+    Body(@"cover-A");[loader loadURI:a completion:completion];Pump();
+    CHECK([result isEqual:[@"cover-A" dataUsingEncoding:NSUTF8StringEncoding]] && callbacks==1 && !failure,"current artwork initially loads through production content client");
+    [loader cancel];[client purgePlayerCache];
+    [loader loadURI:@"https://avatars.yandex.net/current-A/200x200" completion:completion];Pump();
+    CHECK(requests.count==1 && callbacks==2 && !failure,"lock/unlock retains current artwork despite purged client cache and unavailable network");
+    Missing(-26624);[loader loadURI:b completion:completion];Pump();
+    CHECK(!result && failure.code==-26624 && requests.count==2,"changing track does not display previous cover after connection failure");
+    Body(@"cover-B");[loader loadURI:b completion:completion];Pump();
+    CHECK([result isEqual:[@"cover-B" dataUsingEncoding:NSUTF8StringEncoding]] && requests.count==3 && !failure,"foreground retry recovers an incomplete current cover");
+    [loader cancel];[client purgePlayerCache];[loader loadURI:b completion:completion];Pump();
+    CHECK(requests.count==3 && !failure && result,"second lock/unlock reuses the completed current cover without networking");
+    deferReplies=YES;Body(@"stale-C");[loader loadURI:@"avatars.yandex.net/current-C/%%" completion:completion];Pump();
+    CHECK(pending.count==1,"incomplete artwork request is pending before suspension");
+    NSUInteger before=callbacks;[loader cancel];Body(@"fresh-D");[loader loadURI:@"avatars.yandex.net/current-D/%%" completion:completion];Pump();
+    CHECK(pending.count==2,"new selection starts a replacement request after suspension");
+    Deliver(0);Pump();CHECK(callbacks==before,"late pre-lock callback cannot overwrite current artwork");
+    Deliver(0);Pump();CHECK(callbacks==before+1 && [result isEqual:[@"fresh-D" dataUsingEncoding:NSUTF8StringEncoding]],"only the latest current artwork callback reaches Player");
+    deferReplies=NO;[loader loadURI:nil completion:completion];
+    CHECK(!loader.URI && !result && failure,"missing current artwork clears previous identity and bytes");
+    Body(@"again-D");[loader loadURI:@"avatars.yandex.net/current-D/%%" completion:completion];Pump();
+    CHECK(result && !failure,"artwork reloads after clearing track identity");
+    [loader cancel];[loader release];[client release];[result release];[failure release];Reset();
+}
 int main(void) {
     NSAutoreleasePool *pool = [NSAutoreleasePool new]; requests=[NSMutableArray new];fixtures=[NSMutableArray new];pending=[NSMutableArray new];
-    TestDiskContent();TestMetadataFormat();TestLRC();TestCovers();TestLyricsRequests();TestLyricsErrorClassification();TestSessionCache();TestLyricsProtocolEvidence();TestLyricsClockDiagnostic();TestLyricsResourcePolicy();
+    TestArtworkLifecycle();TestDiskContent();TestMetadataFormat();TestLRC();TestCovers();TestLyricsRequests();TestLyricsErrorClassification();TestSessionCache();TestLyricsProtocolEvidence();TestLyricsClockDiagnostic();TestLyricsResourcePolicy();
     printf("Content contract checks: %u, failures: %u\n",checks,failures);
     [requests release];[fixtures release];[pending release];[pool drain];return failures?1:0;
 }

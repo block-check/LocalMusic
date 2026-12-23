@@ -2,6 +2,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import "LMLandscapePlayerController.h"
 #import "LMNowPlayingController.h"
+#import "LMPlaybackRecovery.h"
 @class LMFileDownload;
 @class LMStreamProxy;
 @class LMPlaybackQueue;
@@ -47,5 +48,7 @@
     BOOL _loadingLikeState;
     NSString *_pinnedAudioKey;
     NSUInteger _prefetchScheduleSerial;
+    LMPlaybackRecovery _recovery;
+    NSUInteger _foregroundRecoverySerial;
 }
 @end

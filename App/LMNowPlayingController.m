@@ -1,5 +1,6 @@
 #import "LMNowPlayingController.h"
 #import "LMContentClient.h"
+#import "LMArtworkLoader.h"
 #import "LMAudioCoordinator.h"
 #import "LMVisualAssets.h"
 #import <CoreMedia/CoreMedia.h>
@@ -159,7 +160,7 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
     _highlightedLine = -1; _following = NO;
     [_lines release]; _lines = nil;
     [_lyricsTable setContentOffset:CGPointZero animated:NO];
-    [_lyricsTable reloadData]; _artwork.image = [UIImage imageNamed:@"Assets/cover_placeholder"];
+    [_lyricsTable reloadData];
     _caption.text = LMNowText([_track objectForKey:@"title"]);
     NSMutableArray *names = [NSMutableArray array];
     BOOL canOpen = NO;
@@ -192,10 +193,17 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
         } else _status.text = [_lines count] ? @"Tap a timed line to seek." : @"Lyrics not found.";
         [_lyricsTable reloadData];
     }];
+    [self loadArtwork];
+}
+- (void)loadArtwork {
+    NSUInteger generation = _generation;
     NSString *uri = LMNowText([_track objectForKey:@"coverUri"]);
     id albums = [_track objectForKey:@"albums"];
     if (![uri length] && [albums isKindOfClass:[NSArray class]] && [albums count] && [[albums objectAtIndex:0] isKindOfClass:[NSDictionary class]]) uri = LMNowText([[albums objectAtIndex:0] objectForKey:@"coverUri"]);
-    if ([uri length]) [[LMContentClient sharedClient] coverForURI:uri completion:^(id data, NSError *error) {
+    if (!_artworkLoader) _artworkLoader = [[LMArtworkLoader alloc] initWithClient:[LMContentClient sharedClient]];
+    NSString *key = [[LMContentParser coverURLForURI:uri error:NULL] absoluteString];
+    if (!key || ![_artworkLoader.URI isEqual:key]) _artwork.image = [UIImage imageNamed:@"Assets/cover_placeholder"];
+    [_artworkLoader loadURI:uri completion:^(id data, NSError *error) {
         if (generation != _generation || error || ![data isKindOfClass:[NSData class]]) return;
         CGImageSourceRef source = CGImageSourceCreateWithData((CFDataRef)data, NULL);
         if (source) {
@@ -215,10 +223,14 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
         }
     }];
 }
+- (void)artworkWillResignActive:(NSNotification *)notification { [_artworkLoader cancel]; }
+- (void)artworkDidBecomeActive:(NSNotification *)notification { if (_visible) [self loadArtwork]; }
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
     [self becomeFirstResponder];
     _visible = YES;
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(artworkWillResignActive:) name:UIApplicationWillResignActiveNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(artworkDidBecomeActive:) name:UIApplicationDidBecomeActiveNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(repeatChanged:) name:@"LMQueueOptionsChanged" object:nil];
     [self updateRepeatButton];
     if (_actions) [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(likeStateChanged:) name:@"LMLikeStateChanged" object:_actions];
@@ -233,6 +245,9 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
 }
 - (void)viewWillDisappear:(BOOL)animated {
     _visible = NO;
+    [_artworkLoader cancel];
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:UIApplicationWillResignActiveNotification object:nil];
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:UIApplicationDidBecomeActiveNotification object:nil];
     [[NSNotificationCenter defaultCenter] removeObserver:self name:@"LMQueueOptionsChanged" object:nil];
     if (_actions) [[NSNotificationCenter defaultCenter] removeObserver:self name:@"LMLikeStateChanged" object:_actions];
     ++_generation;
@@ -289,6 +304,7 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
 }
 - (void)dealloc {
+    [_artworkLoader cancel]; [_artworkLoader release];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [self removeTimer];
     _lyricsTable.delegate = nil; _lyricsTable.dataSource = nil;

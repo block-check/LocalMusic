@@ -1,5 +1,6 @@
 #import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
+@class LMArtworkLoader;
 
 @protocol LMNowPlayingActions <NSObject>
 - (void)toggleLike;
@@ -13,6 +14,7 @@
     AVPlayer *_player;
     NSDictionary *_track;
     UIImageView *_artwork;
+    LMArtworkLoader *_artworkLoader;
     UILabel *_caption;
     UILabel *_artistLabel;
     UILabel *_status;

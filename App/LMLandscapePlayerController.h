@@ -3,6 +3,7 @@
 #import "LMLandscapeState.h"
 
 @class LMLandscapePlayerController;
+@class LMArtworkLoader;
 @protocol LMLandscapePlayerControls <NSObject>
 - (void)landscapePlayerPrevious:(LMLandscapePlayerController *)controller;
 - (void)landscapePlayerTogglePlay:(LMLandscapePlayerController *)controller;
@@ -26,6 +27,7 @@
     LMLandscapeState _transition;
     id<LMLandscapePlayerControls> _controls;
     UIImageView *_artwork;
+    LMArtworkLoader *_artworkLoader;
     UILabel *_titleLabel, *_artistLabel, *_timeLabel;
     UISlider *_position;
     UIButton *_previousButton, *_playButton, *_nextButton, *_shuffleButton, *_likeButton, *_doneButton;

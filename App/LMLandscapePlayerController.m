@@ -1,5 +1,6 @@
 #import "LMLandscapePlayerController.h"
 #import "LMContentClient.h"
+#import "LMArtworkLoader.h"
 #import "LMVisualAssets.h"
 #import <CoreMedia/CoreMedia.h>
 #import <ImageIO/ImageIO.h>
@@ -118,9 +119,13 @@ static NSString *LMLandscapeTime(double seconds) {
     UIInterfaceOrientation current = [UIApplication sharedApplication].statusBarOrientation;
     return UIInterfaceOrientationIsLandscape(current) ? current : UIInterfaceOrientationLandscapeRight;
 }
+- (void)artworkWillResignActive:(NSNotification *)notification { [_artworkLoader cancel]; }
+- (void)artworkDidBecomeActive:(NSNotification *)notification { if (_visible && !_closing) [self loadArtwork]; }
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     _visible = YES;
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(artworkWillResignActive:) name:UIApplicationWillResignActiveNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(artworkDidBecomeActive:) name:UIApplicationDidBecomeActiveNotification object:nil];
     _transition.ready = false;
     _savedStatusBarHidden = [UIApplication sharedApplication].statusBarHidden;
     [[UIApplication sharedApplication] setStatusBarHidden:YES withAnimation:UIStatusBarAnimationNone];
@@ -160,6 +165,7 @@ static NSString *LMLandscapeTime(double seconds) {
 }
 - (void)viewWillDisappear:(BOOL)animated {
     _visible = NO;
+    [_artworkLoader cancel];
     _transition.ready = false;
     [_orientationTimer invalidate]; [_orientationTimer release]; _orientationTimer = nil;
     ++_generation;
@@ -192,7 +198,7 @@ static NSString *LMLandscapeTime(double seconds) {
     [self updatePosition:CMTimeGetSeconds(_player.currentTime)];
 }
 - (void)loadTrack {
-    NSUInteger generation = ++_generation;
+    ++_generation;
     [self updateLikeState];
     _titleLabel.text = LMLandscapeText([_track objectForKey:@"title"]);
     NSMutableArray *names = [NSMutableArray array];
@@ -211,12 +217,17 @@ static NSString *LMLandscapeTime(double seconds) {
     _artistLabel.userInteractionEnabled = canOpen && _controls;
     _artistLabel.textColor = canOpen ? [UIColor colorWithRed:0 green:0.4 blue:0.9 alpha:1] : [UIColor darkGrayColor];
     _artistLabel.accessibilityTraits = canOpen ? UIAccessibilityTraitButton : UIAccessibilityTraitStaticText;
-    _artwork.image = [UIImage imageNamed:@"Assets/cover_placeholder"];
+    [self loadArtwork];
+}
+- (void)loadArtwork {
+    NSUInteger generation = _generation;
     NSString *uri = LMLandscapeText([_track objectForKey:@"coverUri"]);
     id albums = [_track objectForKey:@"albums"];
     if (![uri length] && [albums isKindOfClass:[NSArray class]] && [albums count] && [[albums objectAtIndex:0] isKindOfClass:[NSDictionary class]]) uri = LMLandscapeText([[albums objectAtIndex:0] objectForKey:@"coverUri"]);
-    if (![uri length]) return;
-    [[LMContentClient sharedClient] coverForURI:uri completion:^(id data, NSError *error) {
+    if (!_artworkLoader) _artworkLoader = [[LMArtworkLoader alloc] initWithClient:[LMContentClient sharedClient]];
+    NSString *key = [[LMContentParser coverURLForURI:uri error:NULL] absoluteString];
+    if (!key || ![_artworkLoader.URI isEqual:key]) _artwork.image = [UIImage imageNamed:@"Assets/cover_placeholder"];
+    [_artworkLoader loadURI:uri completion:^(id data, NSError *error) {
         if (!_visible || _closing || generation != _generation || error || ![data isKindOfClass:[NSData class]]) return;
         CGImageSourceRef source = CGImageSourceCreateWithData((CFDataRef)data, NULL);
         if (!source) return;
@@ -306,6 +317,7 @@ static NSString *LMLandscapeTime(double seconds) {
     if (!self.presentingViewController && !_transition.dismissing && !_transition.finished) [self finishClosing];
 }
 - (void)dealloc {
+    [_artworkLoader cancel]; [_artworkLoader release];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [_orientationTimer invalidate]; [_orientationTimer release];
     if (_ownsOrientationNotifications) [[UIDevice currentDevice] endGeneratingDeviceOrientationNotifications];

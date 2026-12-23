@@ -90,6 +90,7 @@ static NSString *LMAccountCaptionText(id value) {
     [self queueOptionsChanged:nil];
     [self.navigationController setToolbarHidden:NO];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(ended:) name:AVPlayerItemDidPlayToEndTimeNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(playbackStalled:) name:AVPlayerItemPlaybackStalledNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(otherPlayback:) name:@"LMLocalWillPlay" object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(interrupted:) name:AVAudioSessionInterruptionNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(routeChanged:) name:AVAudioSessionRouteChangeNotification object:nil];
@@ -99,6 +100,8 @@ static NSString *LMAccountCaptionText(id value) {
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(deviceOrientationChanged:) name:UIDeviceOrientationDidChangeNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(deviceOrientationChanged:) name:UIApplicationDidBecomeActiveNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(applyCacheSettings:) name:UIApplicationDidBecomeActiveNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(playbackBecameActive:) name:UIApplicationDidBecomeActiveNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(playbackWillResignActive:) name:UIApplicationWillResignActiveNotification object:nil];
     _ownsOrientationNotifications = ![[UIDevice currentDevice] isGeneratingDeviceOrientationNotifications];
     if (_ownsOrientationNotifications) [[UIDevice currentDevice] beginGeneratingDeviceOrientationNotifications];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(persistSessionNotification:) name:UIApplicationDidEnterBackgroundNotification object:nil];
@@ -368,6 +371,8 @@ static NSString *LMAccountCaptionText(id value) {
     [self loadAccountAndLikes:YES];
 }
 - (void)resetAccountState {
+    ++_foregroundRecoverySerial;
+    _recovery = (LMPlaybackRecovery){0};
     [self cancelPendingPrefetch];
     [self invalidateWaveRequest];
     [LMPlaybackSession deleteFromDirectory:[LMPlaybackSession defaultDirectory] error:NULL];
@@ -618,6 +623,7 @@ static NSString *LMAccountCaptionText(id value) {
 }
 - (void)playIndex:(NSInteger)index {
     if (index < 0 || (NSUInteger)index >= [_queue count]) return;
+    LMPlaybackRecoveryPlay(&_recovery);
     [self cancelPendingPrefetch];
     [self invalidateWaveRequest];
     NSDictionary *selectedTrack = [_queue objectAtIndex:index];
@@ -710,7 +716,7 @@ static NSString *LMAccountCaptionText(id value) {
     [_currentTrack release]; _currentTrack = [track copy];
     [self.tableView reloadData];
     [[NSNotificationCenter defaultCenter] postNotificationName:@"LMNowPlayingChanged" object:track userInfo:[NSDictionary dictionaryWithObject:_player forKey:@"player"]];
-    if (!_resumePending && !_resumeSeekInFlight) [_player play];
+    if (_recovery.wantsPlayback && !_resumePending && !_resumeSeekInFlight) [_player play];
     _playButton.title = @"Pause";
     _message.text = LMText([track objectForKey:@"title"]);
     [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo = [NSDictionary dictionaryWithObject:LMText([track objectForKey:@"title"]) forKey:MPMediaItemPropertyTitle];
@@ -745,6 +751,7 @@ static NSString *LMAccountCaptionText(id value) {
         ![LMText([_currentTrack objectForKey:@"id"]) isEqualToString:LMText([[_queue objectAtIndex:(NSUInteger)_queueIndex] objectForKey:@"id"])]) return;
     NSTimeInterval time = _resumePending ? _resumePosition : (_player.currentItem ? CMTimeGetSeconds(_player.currentTime) : 0);
     if (!isfinite(time) || time < 0) return;
+    if (!_resumePending) _resumePosition = time;
     [LMPlaybackSession saveTracks:_queue queue:_playbackQueue time:time origin:_queueOrigin ?: @"Tracks" wave:_waveMode directory:[LMPlaybackSession defaultDirectory] error:NULL];
 }
 - (void)persistSessionNotification:(NSNotification *)notification { [self savePlaybackSession]; }
@@ -758,7 +765,7 @@ static NSString *LMAccountCaptionText(id value) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (generation != _playGeneration || item != _player.currentItem || !_resumeSeekInFlight) return;
             _resumeSeekInFlight = NO;
-            if (finished) { _resumePending = NO; [_player play]; _playButton.title = @"Pause"; }
+            if (finished) { _resumePending = NO; if (_recovery.wantsPlayback) [_player play]; _playButton.title = _recovery.wantsPlayback ? @"Pause" : @"Play"; }
             else { _resumePending = NO; _playButton.title = @"Play"; }
             [self savePlaybackSession];
         });
@@ -850,6 +857,7 @@ static NSString *LMAccountCaptionText(id value) {
 - (void)playerItemStatusChanged:(AVPlayerItem *)item {
     if (item != _player.currentItem) return;
     if (item.status == AVPlayerItemStatusFailed) {
+        LMPlaybackRecoveryStalled(&_recovery);
         [_player pause]; _playButton.title = @"Play";
         [self cancelPendingPrefetch];
         NSError *stream = _proxy.lastError;
@@ -882,6 +890,7 @@ static NSString *LMAccountCaptionText(id value) {
     else [self resumeOnline];
 }
 - (void)pauseOnline {
+    LMPlaybackRecoveryPause(&_recovery);
     [self cancelPendingPrefetch];
     [self invalidateWaveRequest];
     ++_playGeneration; _resumeSeekInFlight = NO;
@@ -891,6 +900,11 @@ static NSString *LMAccountCaptionText(id value) {
 }
 - (void)resumeOnline {
     if (_streamRequest) return;
+    BOOL selection = _queueIndex >= 0 && (NSUInteger)_queueIndex < _queue.count;
+    BOOL changedSelection = selection && ![[LMPlaybackQueue canonicalTrackID:[_queue objectAtIndex:(NSUInteger)_queueIndex]] isEqual:[LMPlaybackQueue canonicalTrackID:_currentTrack]];
+    BOOL rebuild = _player.currentItem && (_player.currentItem.status == AVPlayerItemStatusFailed || (_recovery.stalled && _player.rate <= 0) || changedSelection);
+    LMPlaybackRecoveryPlay(&_recovery);
+    if (rebuild) { [self restartCurrentSelection]; return; }
     if (!_player.currentItem) {
         if (_currentTrack && _queueIndex >= 0 && (NSUInteger)_queueIndex < [_queue count]) [self playIndex:_queueIndex];
         return;
@@ -931,12 +945,66 @@ static NSString *LMAccountCaptionText(id value) {
     NSInteger index = _playbackQueue ? [_playbackQueue nextIndexAutomatically:YES] : -1;
     if (index >= 0) [self playIndex:index];
     else if (_waveMode) [self extendWave];
-    else _playButton.title = @"Play";
+    else { LMPlaybackRecoveryPause(&_recovery); _playButton.title = @"Play"; }
 }
 - (void)otherPlayback:(NSNotification *)notification { [self pauseOnline]; }
+- (void)restartCurrentSelection {
+    if (_queueIndex < 0 || (NSUInteger)_queueIndex >= _queue.count) return;
+    NSDictionary *selected = [_queue objectAtIndex:(NSUInteger)_queueIndex];
+    BOOL same = [[LMPlaybackQueue canonicalTrackID:selected] isEqual:[LMPlaybackQueue canonicalTrackID:_currentTrack]];
+    NSTimeInterval position = same ? (_resumePending ? _resumePosition : CMTimeGetSeconds(_player.currentTime)) : 0;
+    if (!isfinite(position) || position < 0) position = same ? _resumePosition : 0;
+    if (!isfinite(position) || position < 0) position = 0;
+    [_player pause]; [self stopObservingItem]; [_player replaceCurrentItemWithPlayerItem:nil];
+    [self releaseCachedAudio]; [_proxy stop]; [_proxy release]; _proxy = nil;
+    _resumeSeekInFlight = NO; _resumePending = same; _resumePosition = position;
+    [self playIndex:_queueIndex];
+}
+- (void)playbackWillResignActive:(NSNotification *)notification {
+    (void)notification;
+    ++_foregroundRecoverySerial;
+    LMPlaybackRecoveryInactive(&_recovery);
+    [self savePlaybackSession];
+}
+- (void)playbackBecameActive:(NSNotification *)notification {
+    (void)notification;
+    if (!_recovery.inactive) return;
+    NSUInteger serial = ++_foregroundRecoverySerial;
+    BOOL selection = _queueIndex >= 0 && (NSUInteger)_queueIndex < _queue.count;
+    AVPlayerItem *item = _player.currentItem;
+    BOOL preparing = _streamRequest || (item && item.status == AVPlayerItemStatusUnknown);
+    if (LMPlaybackRecoveryActivate(&_recovery, selection, preparing,
+        item.status == AVPlayerItemStatusFailed, _player.rate > 0 && !item.playbackBufferEmpty)) { [self restartCurrentSelection]; return; }
+    if (!_recovery.foregroundCheckPending || !item) return;
+    NSUInteger generation = _playGeneration;
+    NSInteger index = _queueIndex;
+    /* A suspended item can still report Ready before AVPlayer detects the
+     * dead connection. Give normal resumption one chance, then rebuild once. */
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (serial != _foregroundRecoverySerial || generation != _playGeneration ||
+            item != _player.currentItem || index != _queueIndex) return;
+        BOOL needsRecovery = [UIApplication sharedApplication].applicationState == UIApplicationStateActive &&
+            !_streamRequest && (_player.rate <= 0 || item.playbackBufferEmpty);
+        if (LMPlaybackRecoveryTakeReadyCheck(&_recovery, index >= 0 && (NSUInteger)index < _queue.count,
+            needsRecovery)) [self restartCurrentSelection];
+    });
+}
+- (void)playbackStalled:(NSNotification *)notification {
+    if (![NSThread isMainThread]) { [self performSelectorOnMainThread:@selector(playbackStalled:) withObject:notification waitUntilDone:NO]; return; }
+    if (notification.object == _player.currentItem) LMPlaybackRecoveryStalled(&_recovery);
+}
 - (void)interrupted:(NSNotification *)notification {
     if (![NSThread isMainThread]) { [self performSelectorOnMainThread:@selector(interrupted:) withObject:notification waitUntilDone:NO]; return; }
-    if ([[[notification userInfo] objectForKey:AVAudioSessionInterruptionTypeKey] unsignedIntegerValue] == AVAudioSessionInterruptionTypeBegan) [self otherPlayback:notification];
+    NSUInteger type = [[notification.userInfo objectForKey:AVAudioSessionInterruptionTypeKey] unsignedIntegerValue];
+    if (type == AVAudioSessionInterruptionTypeBegan) {
+        if (_recovery.interrupted) return;
+        BOOL wanted = _recovery.wantsPlayback;
+        [self pauseOnline];
+        LMPlaybackRecoveryInterruptionBegan(&_recovery, wanted);
+    } else if (type == AVAudioSessionInterruptionTypeEnded) {
+        BOOL allowed = ([[notification.userInfo objectForKey:AVAudioSessionInterruptionOptionKey] unsignedIntegerValue] & AVAudioSessionInterruptionOptionShouldResume) != 0;
+        if (LMPlaybackRecoveryInterruptionEnded(&_recovery, allowed)) [self resumeOnline];
+    }
 }
 - (void)routeChanged:(NSNotification *)notification {
     if (![NSThread isMainThread]) { [self performSelectorOnMainThread:@selector(routeChanged:) withObject:notification waitUntilDone:NO]; return; }

@@ -54,6 +54,13 @@ prefetch. Foreground playback remains available.
 
 ## Media redirects and diagnostics
 
+Player also retains one completed current cover while its controller is alive.
+Repeated notifications and lock/unlock do not clear that image before a reload.
+The current cover remains available if the general content cache is purged or
+the network is unavailable. A different cover URI replaces this retained state;
+it is not an unbounded history cache. Pending loads are canceled on deactivation
+and retried on return, with stale callbacks excluded by request generation.
+
 A real production-transport probe on 2026-12-24 resolved an audio link but
 received HTTP 308 instead of audio. The old proxy translated that into 502,
 which appeared on iOS as AVFoundationErrorDomain -11800.

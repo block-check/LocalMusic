@@ -22,6 +22,12 @@
 - Preserve the working keyboard swipe behavior; no extra dismissal button.
 - Collection uses native UIActionSheet. Repeat belongs in Player, not Collection.
 - Restore the last track/queue paused without opening Player on startup.
+- Keep completed current artwork across lock/unlock and repeated metadata
+  notifications. Cancel stale loads and retry missing artwork on activation;
+  do not replace the same already displayed cover with a placeholder.
+- Foreground playback recovery must preserve explicit Pause and healthy
+  background audio. Rebuild failed AVPlayer items rather than replaying them;
+  bound automatic recovery and invalidate delayed work on new user actions.
 - New selections must supersede stalled preparation. My Wave appends history.
 - Local Music is optional behind `--local-library`, excluded by default.
 - Media redirects are explicit: only streaming307/308, at most three hops,

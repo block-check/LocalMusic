@@ -348,3 +348,31 @@ remain recorded. Cached content and a parsed59-character/two-line LRC do not
 prove a fresh lyrics-resource request or complete song lyrics. Empty collections
 skip dependent checks. No full-track download, account mutation, iOS decoding
 or phone-runtime success is claimed.
+
+## Release 0.2.11
+
+IPA: `build/releases/LocalMusic-0.2.11.ipa`, 808440 bytes. SHA256:
+`0095002ee1af2cbbfdacb07ef5985180d581db4bbe3ae44d9cc602d6a39633b6`.
+Version/build0.2.11/13. ARMv7/iOS6 and SHA1/SHA256 CodeDirectory216 pages
+verified. All application/resource hashes match the frozen build manifest.
+
+Targeted local checks passed: Python82 (including the shipped recovery policy),
+Content/artwork244, audio coordinator24, queue6549 and session76. The new
+Foundation artwork helper is exercised through the production content client:
+completed current artwork survives cancel and client-cache purge without a new
+network request; incomplete loading can retry; stale pre-lock callbacks cannot
+replace a newer cover. The recovery C helper covers256 foreground combinations,
+bounded delayed checks, Pause/new-selection cancellation and interruption order.
+
+SDK6.1 static analysis completed clean: artwork loader2.33s, portrait15.67s,
+landscape16.37s and final online controller88.67s. Final Online analysis includes
+the empty-buffer check, so a positive nominal AVPlayer rate alone does not count
+as healthy output. The interrupted earlier build was discarded before changing
+that condition; the final package was rebuilt from the complete frozen sources.
+
+No additional account-network requests were made for this lifecycle fix. The
+transport retains the live-tested0.2.10 implementation. Host checks cannot
+simulate physical iOS suspension, AVPlayer timing or a real Wi-Fi reconnection.
+The cause of the reported device network loss is not established; known artwork
+reset and failed-item recovery gaps are addressed. Actual lock/unlock and
+playback recovery on iPhone still require confirmation.

@@ -26,6 +26,11 @@ class NativeHTTPRulesTests(unittest.TestCase):
         self.run_harness('LMLandscapeState.c', 'landscape_state.c', 'landscape lifecycle assertions passed')
 
     @unittest.skipUnless(all((BIN / name).is_file() for name in ('clang', 'llvm-link', 'lli')),
+                         'bootstrap toolchain to execute playback recovery lifecycle')
+    def test_playback_recovery_preserves_pause_and_bounds_foreground_retry(self):
+        self.run_harness('LMPlaybackRecovery.c', 'playback_recovery.c', 'playback recovery lifecycle assertions passed')
+
+    @unittest.skipUnless(all((BIN / name).is_file() for name in ('clang', 'llvm-link', 'lli')),
                          'bootstrap toolchain to execute small icon placement')
     def test_repeat_native_pixels_and_elapsed_time_alignment(self):
         self.run_harness('LMIconLayout.c', 'icon_layout.c', 'native icon layout assertions passed')
