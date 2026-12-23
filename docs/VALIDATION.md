@@ -319,3 +319,32 @@ approval review because retained-token reuse after the prior logout lacked
 renewed authorization. No successful live redirect playback or physical iPhone
 run of0.2.9 is claimed. The diagnostic client was rebuilt without loading a token
 or making account requests. UIKit, Settings and AVPlayer need phone feedback.
+
+## Release 0.2.10
+
+IPA: `build/releases/LocalMusic-0.2.10.ipa`, 804363 bytes. SHA256:
+`78a52cd745bf66d8ad4d1f9177a6ea0453044b37e9e3e8c66005bb3617d795b3`.
+Version/build0.2.10/12. ARMv7/iOS6 package and SHA1/SHA256 CodeDirectory211
+pages verified; all manifest application/resource hashes match frozen inputs.
+
+Targeted local regressions passed: Python81, TransportTLS159, Proxy239,
+ConnectedSearch198/22 cases and ConnectedLyrics257/30 cases. The new TLS cases
+cover the observed API-host signed-MP3 origin, Range preservation, credential-free
+handoff and rejecting Authorization before the initial media request. Transport
+SDK6.1 static analysis completed clean in46.39s. Unchanged cache, prefetch and
+queue components retain the full0.2.9 local baseline; those suites were not rerun.
+
+Renewed user authorization permitted real read-only account/CDN testing.
+The0.2.9 origin-policy failure was reproduced and corrected for the signed
+`api.music.yandex.net/get-mp3/` route. The known-track run passed. A final
+search-selected run passed search20, album14, artist88, cover8336 bytes, stream
+resolution, proxy GET/HEAD for the first2 bytes, GET65536 bytes, GET last32 bytes
+and a direct65536-byte MP3 sample. Range responses had consistent206 framing.
+The exact app CA and production TLS implementation were used.
+
+Earlier runs also recorded proxy502 and a TLS read timeout (-26624). The final
+explicit rerun passed without a code change or automatic retry; these failures
+remain recorded. Cached content and a parsed59-character/two-line LRC do not
+prove a fresh lyrics-resource request or complete song lyrics. Empty collections
+skip dependent checks. No full-track download, account mutation, iOS decoding
+or phone-runtime success is claimed.

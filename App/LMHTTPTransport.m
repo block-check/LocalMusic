@@ -54,15 +54,31 @@ static NSError *LMHTTPError(NSInteger code, NSString *text) {
     return [NSError errorWithDomain:@"LocalMusic.Transport" code:code userInfo:
         [NSDictionary dictionaryWithObject:text forKey:NSLocalizedDescriptionKey]];
 }
-static BOOL LMMediaRedirectURLAllowed(NSURL *url) {
+static NSError *LMMediaRedirectError(NSInteger code, NSString *reason, NSURL *destination) {
+    NSMutableDictionary *info = [NSMutableDictionary dictionaryWithObjectsAndKeys:
+        @"A media redirect was rejected.", NSLocalizedDescriptionKey, reason, @"redirectReason", nil];
+    NSString *host = [[destination host] lowercaseString];
+    NSCharacterSet *invalid = [[NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyz0123456789.-"] invertedSet];
+    if (host.length && host.length <= 253 && [host rangeOfCharacterFromSet:invalid].location == NSNotFound)
+        [info setObject:host forKey:@"host"];
+    return [NSError errorWithDomain:@"LocalMusic.Transport" code:code userInfo:info];
+}
+static BOOL LMMediaRedirectURLAllowedForRole(NSURL *url, BOOL source) {
     NSString *host = [[url host] lowercaseString];
+    BOOL apiHost = LMTransportAPIHostAllowed([host UTF8String]);
+    /* A direct signed MP3 address can start on the API host. Only this
+     * credential-free audio route may hand off to a CDN; normal API paths
+     * and all redirect destinations on the API host remain excluded. */
+    BOOL signedAudioOrigin = source && [[url path] hasPrefix:@"/get-mp3/"] && [[url path] length] > 9;
     return [[[url scheme] lowercaseString] isEqualToString:@"https"] &&
         ![url user] && ![url password] && ![url fragment] &&
         (![url port] || [[url port] integerValue] == 443) &&
-        !LMTransportAPIHostAllowed([host UTF8String]) &&
+        (!apiHost || signedAudioOrigin) &&
         LMTransportMediaHostAllowed([host UTF8String]) &&
         [[url absoluteString] length] <= 16384;
 }
+static BOOL LMMediaRedirectURLAllowed(NSURL *url) { return LMMediaRedirectURLAllowedForRole(url, NO); }
+static BOOL LMMediaRedirectSourceURLAllowed(NSURL *url) { return LMMediaRedirectURLAllowedForRole(url, YES); }
 static double LMNow(void) { struct timeval t; gettimeofday(&t, NULL); return t.tv_sec + t.tv_usec / 1000000.0; }
 
 /* Connect nonblocking so a dead peer cannot hang a worker indefinitely. */
@@ -295,6 +311,10 @@ static BOOL LMWrite(NSData *chunk, FILE *file, NSMutableData *memory, unsigned l
         NSURL *url = [_request URL]; NSString *host = [[url host] lowercaseString];
         BOOL apiHost = LMTransportAPIHostAllowed([host UTF8String]);
         NSData *formBody = [_request HTTPBody];
+        if (_mediaRedirects && ([_request valueForHTTPHeaderField:@"Authorization"] ||
+            formBody || [_request HTTPBodyStream])) {
+            error = LMHTTPError(1, @"Media requests must not carry account authorization or a body."); return;
+        }
         BOOL oauthPost = LMTransportOAuthRequestAllowed([host UTF8String], [[_request HTTPMethod] UTF8String],
             [[url path] UTF8String], [formBody length]) && ![url query] && ![url fragment] && !_outputPath && !_streamResponse && !_streamData;
         BOOL likePost = LMTransportLikeRequestAllowed([host UTF8String], [[_request HTTPMethod] UTF8String],
@@ -420,7 +440,7 @@ static BOOL LMWrite(NSData *chunk, FILE *file, NSMutableData *memory, unsigned l
         }
         response = [[[NSHTTPURLResponse alloc] initWithURL:url statusCode:(NSInteger)statusNumber HTTPVersion:[parts objectAtIndex:0] headerFields:fields] autorelease];
         if (_mediaRedirects && _streamResponse && _streamData && !_outputPath &&
-            [[_request HTTPMethod] isEqualToString:@"GET"] && LMMediaRedirectURLAllowed(url) &&
+            [[_request HTTPMethod] isEqualToString:@"GET"] && LMMediaRedirectSourceURLAllowed(url) &&
             (statusNumber == 307 || statusNumber == 308)) {
             NSString *location = [fields objectForKey:@"location"];
             NSURL *destination = nil;
@@ -430,7 +450,9 @@ static BOOL LMWrite(NSData *chunk, FILE *file, NSMutableData *memory, unsigned l
                 destination = [[NSURL URLWithString:location relativeToURL:url] absoluteURL];
             if (_redirectHops >= 3 || !LMMediaRedirectURLAllowed(destination) ||
                 [_redirectVisited containsObject:[destination absoluteString]]) {
-                error = LMHTTPError((NSInteger)statusNumber, @"An unsafe or repeated media redirect was rejected."); return;
+                NSString *reason = _redirectHops >= 3 ? @"hop-limit" :
+                    !LMMediaRedirectURLAllowed(destination) ? @"target-policy" : @"cycle";
+                error = LMMediaRedirectError((NSInteger)statusNumber, reason, destination); return;
             }
             NSMutableURLRequest *next = [NSMutableURLRequest requestWithURL:destination];
             /* Construct a fresh GET; do not copy credentials, cookies, client
@@ -442,6 +464,11 @@ static BOOL LMWrite(NSData *chunk, FILE *file, NSMutableData *memory, unsigned l
             _redirectRequest = [next copy]; return;
         }
         if (!(oauthPost ? LMTransportOAuthStatusAllowed((unsigned)statusNumber) : LMTransportStatusAllowed((unsigned)statusNumber, _streamResponse != nil))) {
+            if (statusNumber == 307 || statusNumber == 308) {
+                error = LMMediaRedirectError((NSInteger)statusNumber,
+                    !_mediaRedirects ? @"not-enabled" : !LMMediaRedirectSourceURLAllowed(url) ? @"origin-policy" : @"request-policy", url);
+                return;
+            }
             NSError *statusError = LMHTTPError((NSInteger)statusNumber, statusNumber >= 300 && statusNumber < 400 ? @"Server redirect rejected." : @"The server rejected the request. Check your token and subscription.");
             if (statusNumber >= 400 && statusNumber <= 599 && !_outputPath && !_streamResponse && !_streamData && LMLyricsMetadataPathAllowed(host,[_request HTTPMethod],path)) lyricsStatusError = statusError;
             else { error = statusError; return; }

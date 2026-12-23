@@ -130,7 +130,9 @@ class Fixture:
                     '/bad-status': b'HTTP/2 200 OK\r\nContent-Length: 0\r\n\r\n',
                     '/bad-header': b'HTTP/1.1 200 OK\r\nBad Name: value\r\nContent-Length: 0\r\n\r\n',
                 }
-                if path.startswith('/media-redirect/'):
+                if path.startswith('/get-mp3/'):
+                    secured.sendall(b'HTTP/1.1 308 Redirect\r\nLocation: https://alias.storage.yandex.net/partial\r\nContent-Length: 0\r\n\r\n')
+                elif path.startswith('/media-redirect/'):
                     mode = path.rsplit('/', 1)[-1]
                     targets = {
                         '307-relative': (307, '/partial'),
@@ -256,6 +258,18 @@ def run():
                     check(b'host: alias.storage.yandex.net\r\n' in wire[-1].lower(), 'cross-alias redirect reissues correct Host')
             report=invoke('',url=media+'/media-redirect/308-relative',mediaRedirects=True,headers={'Range':'bytes=0-4'},abortHeaders=True)
             check(not report['success'] and report['responses']==1 and report['status']==206 and report['bytes']==0 and not report['intermediateHeader'], 'HEAD-style consumer abort occurs only at final redirected headers')
+            before=len(fixture.requests)
+            report=invoke('',url='https://api.music.yandex.net/get-mp3/fixture-signature/fixture-track',mediaRedirects=True,headers=media_headers)
+            check(report['success'] and report['status']==206 and report['bytes']==5 and report['responses']==1,'observed API-host signed MP3 origin can hand off to trusted media CDN')
+            wire=fixture.requests[before:]
+            check(len(wire)==2 and b'host: alias.storage.yandex.net\r\n' in wire[-1].lower(),'API audio handoff reaches CDN with correct Host')
+            check(all(b'range: bytes=0-4\r\n' in w.lower() and b'authorization:' not in w.lower() and b'cookie:' not in w.lower() and b'x-yandex-music-client:' not in w.lower() and b'referer:' not in w.lower() for w in wire),'API audio handoff retains Range without account headers')
+            before=len(fixture.requests)
+            report=invoke('',url='https://api.music.yandex.net/get-mp3/fixture-signature/fixture-track',mediaRedirects=True,headers={'Authorization':'OAuth fixture_secret'})
+            check(not report['success'] and len(fixture.requests)==before,'marked API audio request rejects OAuth before first network request')
+            before=len(fixture.requests)
+            report=invoke('',url='https://api.music.yandex.net/get-mp3/fixture-signature/fixture-track')
+            check(not report['success'] and len(fixture.requests)==before+1,'unmarked API audio handoff is never followed')
             for host in ['fixture.storage.yandex.net','api.music.yandex.net','avatars.yandex.net','music-lyrics.s3-private.mds.yandex.net']:
                 before=len(fixture.requests)
                 report=invoke('',url='https://'+host+'/media-redirect/308-relative')

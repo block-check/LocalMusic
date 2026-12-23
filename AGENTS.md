@@ -27,6 +27,9 @@
 - Media redirects are explicit: only streaming307/308, at most three hops,
   validated HTTPS media families and fresh credential-free request headers.
   Do not enable this flag for API/OAuth, cover or lyrics requests.
+  The signed credential-free `/get-mp3/` audio origin on api.music.yandex.net
+  is an explicit exception; API hosts remain forbidden redirect destinations.
+  Marked media requests must reject Authorization and bodies before networking.
 - Cache/audio prefetch must stay bounded and optional. Never cache partial audio
   as complete, advance the queue for lookahead, or let old writers refill a
   cleared cache. Keep disk I/O off the UI thread and invalidate delayed prefetch

@@ -115,3 +115,19 @@ resolution succeeded. An attempt to run the new authenticated proxy diagnostic
 was rejected by automatic approval review because current reuse authorization
 was not established after the prior logout. The new harness was therefore only
 compiled offline; no proxy live pass is claimed until renewed authorization.
+
+Later on2026-12-24 the user renewed authorization. Live requests exposed a missing
+case in0.2.9: a signed MP3 origin can be `api.music.yandex.net/get-mp3/` before
+redirecting to a CDN. Version0.2.10 permits only this credential-free audio route,
+with normal API/OAuth redirect rejection unchanged. The diagnostic Host header
+was also corrected to include the loopback port.
+
+The known-track probe passed after the correction. A final search-selected run
+passed search20, album14, artist88, cover8336 bytes, stream resolution, all four
+proxy GET/HEAD Range checks and a direct65536-byte MP3 sample. Earlier runs
+recorded intermittent proxy502 and TLS -26624 (read timeout); a later explicit
+rerun passed unchanged. These earlier failures remain in ignored report archives.
+There is no automatic retry hiding them. Content may come from the host cache;
+the short59-character/two-line LRC does not establish complete song lyrics.
+Empty collections skip dependent checks. These are read-only host network tests,
+not verification of AVPlayer decoding or physical iPhone playback.

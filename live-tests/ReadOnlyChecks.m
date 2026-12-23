@@ -38,14 +38,14 @@ static NSString *FirstID(NSArray *objects,NSString *key) {
 #include <arpa/inet.h>
 #include <sys/time.h>
 #include <unistd.h>
-@interface LMLiveProxyProbe:NSObject { NSURL *_url;NSArray *_results;BOOL _done; }
-- (id)initWithURL:(NSURL *)url;
+@interface LMLiveProxyProbe:NSObject { NSURL *_url;LMStreamProxy *_proxy;NSArray *_results;BOOL _done; }
+- (id)initWithProxy:(LMStreamProxy *)proxy;
 - (void)run;
 - (BOOL)done;
 - (NSArray *)results;
 @end
 @implementation LMLiveProxyProbe
-- (id)initWithURL:(NSURL *)url{if((self=[super init]))_url=[url retain];return self;}
+- (id)initWithProxy:(LMStreamProxy *)proxy{if((self=[super init])){_proxy=[proxy retain];_url=[proxy.localURL retain];}return self;}
 - (BOOL)done{@synchronized(self){return _done;}}
 - (NSArray *)results{@synchronized(self){return [[_results retain]autorelease];}}
 - (void)run{
@@ -54,21 +54,23 @@ static NSString *FirstID(NSArray *objects,NSString *key) {
  for(NSArray *test in cases){
   int fd=socket(AF_INET,SOCK_STREAM,0);NSMutableData *wire=[NSMutableData data];BOOL connected=NO;
   if(fd>=0){struct timeval timeout={20,0};setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout));setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof(timeout));struct sockaddr_in peer;memset(&peer,0,sizeof(peer));peer.sin_family=AF_INET;peer.sin_port=htons((unsigned short)[_url.port unsignedIntValue]);inet_pton(AF_INET,"127.0.0.1",&peer.sin_addr);connected=connect(fd,(struct sockaddr *)&peer,sizeof(peer))==0;}
-  if(connected){NSString *request=[NSString stringWithFormat:@"%@ %@ HTTP/1.1\r\nHost: 127.0.0.1\r\nRange: %@\r\nConnection: close\r\n\r\n",[test objectAtIndex:0],_url.path,[test objectAtIndex:1]];NSData *bytes=[request dataUsingEncoding:NSASCIIStringEncoding];NSUInteger at=0;while(at<bytes.length){ssize_t n=send(fd,(const char *)bytes.bytes+at,bytes.length-at,MSG_NOSIGNAL);if(n<=0)break;at+=(NSUInteger)n;}unsigned char buffer[4096];while(wire.length<100000){ssize_t n=recv(fd,buffer,MIN(sizeof(buffer),100000-wire.length),0);if(n<=0)break;[wire appendBytes:buffer length:(NSUInteger)n];}}
+  if(connected){NSString *request=[NSString stringWithFormat:@"%@ %@ HTTP/1.1\r\nHost: 127.0.0.1:%@\r\nRange: %@\r\nConnection: close\r\n\r\n",[test objectAtIndex:0],_url.path,_url.port,[test objectAtIndex:1]];NSData *bytes=[request dataUsingEncoding:NSASCIIStringEncoding];NSUInteger at=0;while(at<bytes.length){ssize_t n=send(fd,(const char *)bytes.bytes+at,bytes.length-at,MSG_NOSIGNAL);if(n<=0)break;at+=(NSUInteger)n;}unsigned char buffer[4096];while(wire.length<100000){ssize_t n=recv(fd,buffer,MIN(sizeof(buffer),100000-wire.length),0);if(n<=0)break;[wire appendBytes:buffer length:(NSUInteger)n];}}
   if(fd>=0)close(fd);
   NSRange end=[wire rangeOfData:[@"\r\n\r\n"dataUsingEncoding:NSASCIIStringEncoding]options:0 range:NSMakeRange(0,wire.length)];NSInteger status=0;NSUInteger body=0;NSString *length=nil,*range=nil;BOOL framing=NO;
   if(end.location!=NSNotFound&&end.location<16384){NSString *headers=[[[NSString alloc]initWithData:[wire subdataWithRange:NSMakeRange(0,end.location)]encoding:NSISOLatin1StringEncoding]autorelease];NSArray *lines=[headers componentsSeparatedByString:@"\r\n"];NSArray *parts=[[lines objectAtIndex:0]componentsSeparatedByString:@" "];if(parts.count>=2)status=[[parts objectAtIndex:1]integerValue];for(NSString *line in lines){NSRange colon=[line rangeOfString:@":"];if(colon.location==NSNotFound)continue;NSString *key=[[line substringToIndex:colon.location]lowercaseString],*value=[[line substringFromIndex:colon.location+1]stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];if([key isEqual:@"content-length"])length=value;if([key isEqual:@"content-range"])range=value;}body=wire.length-end.location-4;framing=length!=nil&&([[test objectAtIndex:0]isEqual:@"HEAD"]?body==0:body==[length longLongValue]);}
   unsigned long long first=0,last=0,total=0;char extra=0;BOOL contentRange=range && sscanf(range.UTF8String,"bytes %llu-%llu/%llu%c",&first,&last,&total,&extra)==3 && total>0 && last>=first && last<total && last-first+1==[[test objectAtIndex:2]unsignedIntegerValue] && ([[test objectAtIndex:1]isEqual:@"bytes=-32"]?last+1==total:first==0);
   BOOL valid=connected&&status==206&&framing&&contentRange&&([[test objectAtIndex:0]isEqual:@"HEAD"]?[length integerValue]==[[test objectAtIndex:2]integerValue]:body==[[test objectAtIndex:2]unsignedIntegerValue]);
-  [reports addObject:@{@"case":@"production-loopback-proxy",@"method":[test objectAtIndex:0],@"range":[test objectAtIndex:1],@"status":valid?@"PASS":@"FAIL",@"httpStatus":@(status),@"byteLength":@(body),@"framingConsistent":@(framing),@"contentRangeConsistent":@(contentRange)}];
+  NSMutableDictionary *report=[NSMutableDictionary dictionaryWithDictionary:@{@"case":@"production-loopback-proxy",@"method":[test objectAtIndex:0],@"range":[test objectAtIndex:1],@"status":valid?@"PASS":@"FAIL",@"httpStatus":@(status),@"byteLength":@(body),@"framingConsistent":@(framing),@"contentRangeConsistent":@(contentRange)}];
+  if(!valid){NSError *failure=_proxy.lastError;[report setObject:LMLiveSafeError(failure)forKey:@"safeError"];id cause=[failure.userInfo objectForKey:NSUnderlyingErrorKey];if([cause isKindOfClass:[NSError class]])[report setObject:LMLiveSafeError(cause)forKey:@"safeCause"];}
+  [reports addObject:report];
  }
  @synchronized(self){_results=[reports copy];_done=YES;}[pool drain];
 }
-- (void)dealloc{[_url release];[_results release];[super dealloc];}
+- (void)dealloc{[_url release];[_proxy release];[_results release];[super dealloc];}
 @end
 static NSArray *LiveProxyChecks(NSURL *remote){
  NSError *error=nil;LMStreamProxy *proxy=[[LMStreamProxy alloc]initWithURL:remote error:&error];if(!proxy)return @[@{@"case":@"production-loopback-proxy",@"status":@"FAIL",@"safeError":LMLiveSafeError(error)}];
- LMLiveProxyProbe *probe=[[[LMLiveProxyProbe alloc]initWithURL:proxy.localURL]autorelease];[NSThread detachNewThreadSelector:@selector(run)toTarget:probe withObject:nil];NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:100];while(!probe.done&&deadline.timeIntervalSinceNow>0)LMLivePumpOnce();[proxy stop];NSArray *result=probe.done?[probe results]:@[@{@"case":@"production-loopback-proxy",@"status":@"FAIL",@"reason":@"timeout"}];[proxy release];return result;
+ LMLiveProxyProbe *probe=[[[LMLiveProxyProbe alloc]initWithProxy:proxy]autorelease];[NSThread detachNewThreadSelector:@selector(run)toTarget:probe withObject:nil];NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:100];while(!probe.done&&deadline.timeIntervalSinceNow>0)LMLivePumpOnce();[proxy stop];NSArray *result=probe.done?[probe results]:@[@{@"case":@"production-loopback-proxy",@"status":@"FAIL",@"reason":@"timeout"}];[proxy release];return result;
 }
 
 @interface LMLiveRangeProbe : NSObject {

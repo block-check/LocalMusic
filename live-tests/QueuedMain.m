@@ -46,10 +46,11 @@ id LMLiveAwait(void(^start)(LMAPICompletion),NSError **error){
 NSDictionary *LMLiveSafeError(NSError *error){
     NSMutableDictionary *safe=[NSMutableDictionary dictionary];if(!error)return safe;
     [safe setObject:[NSNumber numberWithInteger:error.code]forKey:@"errorCode"];
-    NSArray *domains=[NSArray arrayWithObjects:@"LocalMusic.API",@"LocalMusic.Transport",@"LocalMusic.Content",@"LocalMusic.OAuth",@"LocalMusic.Live",NSCocoaErrorDomain,NSURLErrorDomain,nil];
+    NSArray *domains=[NSArray arrayWithObjects:@"LocalMusic.API",@"LocalMusic.Stream",@"LocalMusic.Transport",@"LocalMusic.Content",@"LocalMusic.OAuth",@"LocalMusic.Live",NSCocoaErrorDomain,NSURLErrorDomain,nil];
     [safe setObject:[domains containsObject:error.domain]?error.domain:@"other" forKey:@"errorDomain"];
     for(NSString *key in [NSArray arrayWithObjects:@"stage",@"format",nil]){id text=[error.userInfo objectForKey:key];if([text isKindOfClass:[NSString class]]&&[@[@"metadata",@"download",@"decode",@"LRC",@"TEXT"]containsObject:text])[safe setObject:text forKey:key];}
     id status=[error.userInfo objectForKey:@"httpStatus"];if([status isKindOfClass:[NSNumber class]]&&[status integerValue]>=100&&[status integerValue]<=599)[safe setObject:status forKey:@"httpStatus"];
+    id reason=[error.userInfo objectForKey:@"redirectReason"];if([@[@"hop-limit",@"target-policy",@"cycle",@"not-enabled",@"origin-policy",@"request-policy"]containsObject:reason])[safe setObject:reason forKey:@"redirectReason"];
     id host=[error.userInfo objectForKey:@"host"];if([host isKindOfClass:[NSString class]]&&[host length]<=253&&[host rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-"]invertedSet]].location==NSNotFound)[safe setObject:host forKey:@"host"];
     return safe;
 }

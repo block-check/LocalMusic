@@ -61,8 +61,12 @@ which appeared on iOS as AVFoundationErrorDomain -11800.
 Streaming media requests now explicitly opt into at most three 307/308 redirects
 within the existing trusted Yandex media-host families. Every target requires
 HTTPS/443, no credentials or fragment, and normal CA/hostname validation.
-Only Accept, Range and If-Range survive a hop. API/OAuth requests, artwork and
-lyrics do not opt in. Loops, excessive chains, duplicate/missing Location,
+Only Accept, Range and If-Range survive a hop. Signed audio can originate at
+`api.music.yandex.net/get-mp3/`; this credential-free route is the sole API-host
+exception. Ordinary API/OAuth requests, artwork and lyrics do not opt in, and
+the API host remains forbidden as a redirect destination. Marked media requests
+reject Authorization and request bodies before networking.
+Loops, excessive chains, duplicate/missing Location,
 untrusted hosts and HTTP downgrade are rejected.
 
 Player errors include bounded numeric AVFoundation/OSStatus/transport causes
@@ -72,7 +76,10 @@ bodies and arbitrary underlying-error text are not included.
 ## Verification limits
 
 Host cache, queue, content/prefetch and loopback TLS contracts exercise the
-implementation with synthetic data. They are not an iOS emulator. Actual
-retesting with the retained account token was blocked by automatic approval
-review after the earlier logout; no successful live redirect playback is
-claimed. UIKit, Settings integration and AVPlayer still require phone feedback.
+implementation with synthetic data. They are not an iOS emulator. After renewed
+user authorization on 2026-12-24, real account/CDN tests exposed the missing
+API-host audio exception in 0.2.9. With the correction, the production transport
+and loopback proxy passed GET/HEAD Range checks for the first two bytes, 64 KiB
+and the final 32 bytes; a direct 64 KiB MP3 sample also passed. This verifies
+bounded real audio delivery, not AVPlayer decoding or complete playback.
+UIKit, Settings integration and AVPlayer still require phone feedback.
