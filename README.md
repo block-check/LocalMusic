@@ -1,6 +1,6 @@
 # LocalMusic
 
-[Download IPA — v0.2.10](https://github.com/block-check/LocalMusic/releases/download/v0.2.10/LocalMusic-0.2.10.ipa)
+[Download IPA — v0.2.11](https://github.com/block-check/LocalMusic/releases/download/v0.2.11/LocalMusic-0.2.11.ipa)
 
 Native Yandex Music client for jailbroken iOS 6 devices, with streaming,
 collections, artwork and lyrics.
