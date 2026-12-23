@@ -1,6 +1,6 @@
 # LocalMusic
 
-[Download IPA — v0.2.8](https://github.com/block-check/LocalMusic/releases/download/v0.2.8/LocalMusic-0.2.8.ipa)
+[Download IPA — v0.2.9](https://github.com/block-check/LocalMusic/releases/download/v0.2.9/LocalMusic-0.2.9.ipa)
 
 Native Yandex Music client for jailbroken iOS 6 devices, with streaming,
 collections, artwork and lyrics.
@@ -29,7 +29,7 @@ Sign-in and music playback tested on a physical **iPhone 3GS running iOS 6.1.6**
 - Cover artwork, LRC/TEXT lyrics, timed-line highlighting and navigation.
 - Portrait and landscape Player, with artist navigation.
 - Bounded on-device audio, artwork and lyrics cache, with next-track prefetch
-  and controls in iPhone Settings → LocalMusic (from v0.2.9).
+  and controls in iPhone Settings → LocalMusic.
 - Last track, queue and position restore paused without opening Player at startup.
 - Optional local Documents library, excluded from the default build and enabled
   with `--local-library`.
