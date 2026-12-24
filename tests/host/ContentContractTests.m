@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #import "LMContentClient.h"
 #import "LMArtworkLoader.h"
+#import "LMPlaybackSelection.h"
 #import "LMHTTPTransport.h"
 #import "LMCredentials.h"
 #import "LMDiskCache.h"
@@ -458,20 +459,50 @@ static void TestArtworkLifecycle(void) {
     [loader cancel];[client purgePlayerCache];[loader loadURI:b completion:completion];Pump();
     CHECK(requests.count==3 && !failure && result,"second lock/unlock reuses the completed current cover without networking");
     deferReplies=YES;Body(@"stale-C");[loader loadURI:@"avatars.yandex.net/current-C/%%" completion:completion];Pump();
-    CHECK(pending.count==1,"incomplete artwork request is pending before suspension");
+    CHECK(pending.count==1 && [loader isLoading],"incomplete artwork request is pending before suspension or audio phase changes");
     NSUInteger before=callbacks;[loader cancel];Body(@"fresh-D");[loader loadURI:@"avatars.yandex.net/current-D/%%" completion:completion];Pump();
-    CHECK(pending.count==2,"new selection starts a replacement request after suspension");
+    CHECK(pending.count==2 && [loader isLoading],"new selection starts a replacement request after suspension");
     Deliver(0);Pump();CHECK(callbacks==before,"late pre-lock callback cannot overwrite current artwork");
     Deliver(0);Pump();CHECK(callbacks==before+1 && [result isEqual:[@"fresh-D" dataUsingEncoding:NSUTF8StringEncoding]],"only the latest current artwork callback reaches Player");
+    CHECK(![loader isLoading],"completed artwork is distinguished from a pending load without starting another request");
     deferReplies=NO;[loader loadURI:nil completion:completion];
     CHECK(!loader.URI && !result && failure,"missing current artwork clears previous identity and bytes");
     Body(@"again-D");[loader loadURI:@"avatars.yandex.net/current-D/%%" completion:completion];Pump();
     CHECK(result && !failure,"artwork reloads after clearing track identity");
     [loader cancel];[loader release];[client release];[result release];[failure release];Reset();
 }
+static void TestCachedMetadataWithoutAudio(void) {
+    Reset();
+    NSString *directory=[NSTemporaryDirectory() stringByAppendingPathComponent:[[NSProcessInfo processInfo] globallyUniqueString]];
+    LMDiskCache *cache=[[LMDiskCache alloc] initWithDirectory:directory byteLimit:4*1024*1024];
+    LMContentClient *client=[[LMContentClient alloc] initWithCache:cache];
+    NSDictionary *track=@{@"id":@"123",@"title":@"Selected B",@"coverUri":@"avatars.yandex.net/selected-B/%%"};
+    __block NSUInteger callbacks=0;__block id cover=nil,lyrics=nil;
+    Body(@"cached cover B");[client coverForURI:[track objectForKey:@"coverUri"] completion:^(id value,NSError *error){(void)value;(void)error;callbacks++;}];
+    for(unsigned i=0;i<20 && callbacks<1;i++)Pump();
+    LyricsMetadata(@"https://storage.mds.yandex.net/selected-B");Body(@"[00:01]Selected B words");
+    [client lyricsForTrack:track completion:^(id value,NSError *error){(void)value;(void)error;callbacks++;}];
+    for(unsigned i=0;i<20 && callbacks<2;i++)Pump();
+    CHECK(callbacks==2 && requests.count==3,"cover and words are warm independently of audio");
+    [client release];client=[[LMContentClient alloc] initWithCache:cache];
+    LMPlaybackSelection *selection=[[LMPlaybackSelection alloc] init];
+    CHECK([selection selectTrack:track position:0 generation:100 flipRight:NO],"selection can begin without any audio file");
+    CHECK([[selection.track objectForKey:@"title"]isEqual:@"Selected B"] && [selection.state isEqual:@"preparing"],"selected metadata is available before asynchronous audio readiness");
+    NSString *audioKey=[LMDiskCache keyForKind:@"audio" identifier:@"123" accountToken:fixtureToken];
+    CHECK(![cache fileURLForKey:audioKey],"the selected track has no complete cached MP3");
+    [client coverForURI:[track objectForKey:@"coverUri"] completion:^(id value,NSError *error){(void)error;cover=[value retain];callbacks++;}];
+    [client lyricsForTrack:track completion:^(id value,NSError *error){(void)error;lyrics=[value retain];callbacks++;}];
+    for(unsigned i=0;i<20 && callbacks<4;i++)Pump();
+    CHECK(callbacks==4 && [cover isKindOfClass:[NSData class]] && [[lyrics objectForKey:@"text"]isEqual:@"Selected B words"],"both cached metadata results arrive while selected audio is pending");
+    CHECK(requests.count==3 && [selection.state isEqual:@"preparing"],"metadata cache hits make no network request and do not require or complete audio");
+    CHECK(![selection transitionTo:@"ready" position:8 generation:99] && [selection.state isEqual:@"preparing"],"late audio from an earlier selection cannot complete this page");
+    CHECK([selection transitionTo:@"ready" position:0 generation:100],"only selected audio readiness advances the page state");
+    [selection release];[cover release];[lyrics release];[client release];[cache release];
+    [[NSFileManager defaultManager] removeItemAtPath:directory error:NULL];Reset();
+}
 int main(void) {
     NSAutoreleasePool *pool = [NSAutoreleasePool new]; requests=[NSMutableArray new];fixtures=[NSMutableArray new];pending=[NSMutableArray new];
-    TestArtworkLifecycle();TestDiskContent();TestMetadataFormat();TestLRC();TestCovers();TestLyricsRequests();TestLyricsErrorClassification();TestSessionCache();TestLyricsProtocolEvidence();TestLyricsClockDiagnostic();TestLyricsResourcePolicy();
+    TestCachedMetadataWithoutAudio();TestArtworkLifecycle();TestDiskContent();TestMetadataFormat();TestLRC();TestCovers();TestLyricsRequests();TestLyricsErrorClassification();TestSessionCache();TestLyricsProtocolEvidence();TestLyricsClockDiagnostic();TestLyricsResourcePolicy();
     printf("Content contract checks: %u, failures: %u\n",checks,failures);
     [requests release];[fixtures release];[pending release];[pool drain];return failures?1:0;
 }

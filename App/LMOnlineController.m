@@ -125,7 +125,9 @@ static NSString *LMAccountCaptionText(id value) {
 - (void)maybePresentLandscapePlayer {
     UIDeviceOrientation orientation = [UIDevice currentDevice].orientation;
     if (!UIDeviceOrientationIsLandscape(orientation) || _landscapeSuppressed || _landscapeController ||
-        !_currentTrack || !_player.currentItem || _activeMenu ||
+        !_currentTrack || !_player ||
+        (!_player.currentItem && ![_selection.state isEqual:@"preparing"] && ![_selection.state isEqual:@"buffering"] &&
+         ![self.navigationController.visibleViewController isKindOfClass:[LMNowPlayingController class]]) || _activeMenu ||
         [UIApplication sharedApplication].applicationState != UIApplicationStateActive) return;
     UINavigationController *navigation = self.navigationController;
     if (self.tabBarController && self.tabBarController.selectedViewController != navigation) return;
@@ -166,6 +168,8 @@ static NSString *LMAccountCaptionText(id value) {
     _message.text = error ? [error localizedDescription] : @"The request could not be completed.";
 }
 - (void)playbackError:(NSError *)error {
+    [_selection transitionTo:@"failed" position:[self selectedPlaybackPosition] generation:_playGeneration];
+    _playButton.title = @"Play";
     self.navigationItem.prompt = nil;
     [self error:error];
     NSString *message = error ? [NSString stringWithFormat:@"%@\n(%@: %ld)",
@@ -387,6 +391,7 @@ static NSString *LMAccountCaptionText(id value) {
     ++_generation;
     [self clearLikedPages];
     ++_playGeneration;
+    [_selection reset];
     [self cancelStreamRequest];
     _waveMode = NO;
     [_waveSeedTrackID release]; _waveSeedTrackID = nil;
@@ -577,10 +582,12 @@ static NSString *LMAccountCaptionText(id value) {
 }
 - (void)loadWaveFromTrackID:(NSString *)seed {
     /* An explicit Collection > My Wave selection starts a fresh station. */
+    if (_streamRequest) [self pauseOnline];
     [self invalidateWaveRequest];
     [self setSearchTypesVisible:NO];
     [self clearLikedPages];
     NSUInteger generation = ++_generation, playback = ++_playGeneration;
+    [_selection advanceTo:_selection.state position:[self selectedPlaybackPosition] generation:_playGeneration];
     [self cancelStreamRequest]; [self cancelPendingPrefetch];
     NSUInteger ticket = ++_waveRequestSerial; _waveLoading = YES;
     _message.text = @"Loading My Wave…";
@@ -628,6 +635,36 @@ static NSString *LMAccountCaptionText(id value) {
     if (_waveSeedTrackID) [[LMCatalogClient sharedClient] stationTracksForTrackID:_waveSeedTrackID afterID:afterID completion:completion];
     else [[LMCatalogClient sharedClient] waveTracksAfterID:afterID completion:completion];
 }
+- (NSTimeInterval)selectedPlaybackPosition {
+    NSTimeInterval position = _resumePending ? _resumePosition :
+        (_player.currentItem ? CMTimeGetSeconds(_player.currentTime) : _selection.position);
+    return isfinite(position) && position >= 0 ? position : _selection.position;
+}
+- (void)ensurePlaybackSelection {
+    if (!_selection) { _selection = [[LMPlaybackSelection alloc] init]; _selection.observer = self; }
+    if (!_player) _player = [[AVPlayer alloc] init];
+}
+- (void)playbackSelectionChanged:(LMPlaybackSelection *)selection {
+    BOOL metadataChanged = ![_currentTrack isEqual:selection.track];
+    if (metadataChanged) {
+        [_currentTrack release]; _currentTrack = [selection.track copy];
+        [self.tableView reloadData];
+    }
+    NSMutableDictionary *info = metadataChanged ? [NSMutableDictionary dictionary] :
+        [NSMutableDictionary dictionaryWithDictionary:[MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo ?: @{}];
+    if (_currentTrack) {
+        [info setObject:LMText([_currentTrack objectForKey:@"title"]) forKey:MPMediaItemPropertyTitle];
+        [info setObject:[NSNumber numberWithDouble:selection.position] forKey:MPNowPlayingInfoPropertyElapsedPlaybackTime];
+        [info setObject:[NSNumber numberWithDouble:[selection.state isEqual:@"ready"] && _recovery.wantsPlayback ? 1 : 0] forKey:MPNowPlayingInfoPropertyPlaybackRate];
+        id duration = [_currentTrack objectForKey:@"durationMs"];
+        if ([duration isKindOfClass:[NSNumber class]] && isfinite([duration doubleValue]) && [duration doubleValue] > 0)
+            [info setObject:[NSNumber numberWithDouble:[duration doubleValue]/1000.0] forKey:MPMediaItemPropertyPlaybackDuration];
+        [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo = info;
+    }
+    /* Cached artwork may arrive synchronously from this notification. Install
+     * its metadata baseline first so the cover callback is not overwritten. */
+    [self publishCurrentTrack:nil];
+}
 - (void)playIndex:(NSInteger)index { [self playIndex:index flipRight:NO]; }
 - (void)playIndex:(NSInteger)index flipRight:(BOOL)flipRight {
     if (index < 0 || (NSUInteger)index >= [_queue count]) return;
@@ -646,6 +683,26 @@ static NSString *LMAccountCaptionText(id value) {
     NSUInteger generation = ++_playGeneration;
     if (_resumePending) _resumeGeneration = generation;
     [self cancelStreamRequest];
+    [self ensurePlaybackSelection];
+    [_player pause]; [self stopObservingItem]; [_player replaceCurrentItemWithPlayerItem:nil];
+    [self releaseCachedAudio]; [_proxy stop]; [_proxy release]; _proxy = nil;
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"LMOnlineWillPlay" object:self];
+    [_selection selectTrack:track position:_resumePending ? _resumePosition : 0 generation:generation flipRight:flipRight];
+    if (generation != _playGeneration || !_recovery.wantsPlayback) return;
+    _message.text = @"Preparing stream…"; self.navigationItem.prompt = @"Preparing stream…";
+    _playButton.title = @"Pause";
+    [self performSelector:@selector(savePlaybackSession) withObject:nil afterDelay:0];
+    [self maybePresentLandscapePlayer];
+    if (generation != _playGeneration || !_recovery.wantsPlayback) return;
+    /* Return from the button action before cache checks and API setup, so
+     * the selected page and loading indicator can update independently. */
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (generation == _playGeneration && _recovery.wantsPlayback)
+            [self prepareSelectedTrack:track generation:generation];
+    });
+}
+- (void)prepareSelectedTrack:(NSDictionary *)track generation:(NSUInteger)generation {
+    if (generation != _playGeneration || !_recovery.wantsPlayback) return;
     NSString *account = [LMCredentials token];
     NSString *cacheKey = account.length && [[NSUserDefaults standardUserDefaults] integerForKey:@"LMCacheLimitMB"] > 0 ?
         [LMDiskCache keyForKind:@"audio" identifier:[LMPlaybackQueue canonicalTrackID:track] accountToken:account] : nil;
@@ -664,19 +721,23 @@ static NSString *LMAccountCaptionText(id value) {
     [cache unpinKey:cacheKey];
     _message.text = @"Preparing stream…";
     self.navigationItem.prompt = @"Preparing stream…";
-    _streamRequest = [[[LMAPIClient sharedClient] streamURLForTrackID:LMText([track objectForKey:@"id"]) completion:^(id result, NSError *error) {
+    __block BOOL completed = NO;
+    LMAPIRequest *request = [[LMAPIClient sharedClient] streamURLForTrackID:[LMPlaybackQueue canonicalTrackID:track] completion:^(id result, NSError *error) {
+        completed = YES;
         if (generation != _playGeneration) return;
         [_streamRequest release]; _streamRequest = nil;
         if (error) { [self playbackError:error]; return; }
         if (![result isKindOfClass:[NSURL class]]) { [self playbackError:nil]; return; }
         NSError *proxyError = nil;
-        LMStreamProxy *nextProxy = [[LMStreamProxy alloc] initWithTrackID:LMText([track objectForKey:@"id"]) initialURL:result error:&proxyError];
+        LMStreamProxy *nextProxy = [[LMStreamProxy alloc] initWithTrackID:[LMPlaybackQueue canonicalTrackID:track] initialURL:result error:&proxyError];
         if (!nextProxy) { [self playbackError:proxyError]; return; }
         [_player pause];
         [self stopObservingItem]; [_player replaceCurrentItemWithPlayerItem:nil]; [self releaseCachedAudio];
         [_proxy stop]; [_proxy release]; _proxy = nextProxy;
         [self playLocalFile:_proxy.localURL track:track];
-    }] retain];
+    }];
+    if (!completed && generation == _playGeneration && _recovery.wantsPlayback) _streamRequest = [request retain];
+    else if (!completed) [request cancel];
 }
 - (void)cancelStreamRequest {
     LMAPIRequest *request = _streamRequest; _streamRequest = nil;
@@ -721,14 +782,12 @@ static NSString *LMAccountCaptionText(id value) {
     AVPlayerItem *item = [AVPlayerItem playerItemWithURL:file];
     [_player replaceCurrentItemWithPlayerItem:item];
     self.navigationItem.prompt = @"Buffering…";
+    [_selection transitionTo:@"buffering" position:_selection.position generation:_playGeneration];
     [item addObserver:self forKeyPath:@"status" options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionInitial context:self];
-    [_currentTrack release]; _currentTrack = [track copy];
-    [self.tableView reloadData];
-    [[NSNotificationCenter defaultCenter] postNotificationName:@"LMNowPlayingChanged" object:track userInfo:[NSDictionary dictionaryWithObjectsAndKeys:_player, @"player", [NSNumber numberWithBool:_artworkFlipRight], @"artworkFlipRight", nil]];
+    (void)track; /* The selected page was already published before preparation. */
     if (_recovery.wantsPlayback && !_resumePending && !_resumeSeekInFlight) [_player play];
-    _playButton.title = @"Pause";
+    _playButton.title = _recovery.wantsPlayback ? @"Pause" : @"Play";
     _message.text = LMText([track objectForKey:@"title"]);
-    [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo = [NSDictionary dictionaryWithObject:LMText([track objectForKey:@"title"]) forKey:MPMediaItemPropertyTitle];
     [self savePlaybackSession];
     [self maybePresentLandscapePlayer];
     [self prefetchNextTrack];
@@ -749,6 +808,9 @@ static NSString *LMAccountCaptionText(id value) {
     if (!_player) _player = [[AVPlayer alloc] init];
     _resumePosition = [[snapshot objectForKey:@"time"] doubleValue];
     _resumePending = YES;
+    [self ensurePlaybackSelection];
+    [_selection selectTrack:_currentTrack position:_resumePosition generation:_playGeneration flipRight:NO];
+    [_selection transitionTo:@"paused" position:_resumePosition generation:_playGeneration];
     _playButton.title = @"Play";
     NSUserDefaults *settings = [NSUserDefaults standardUserDefaults];
     [settings setBool:queue.shuffled forKey:@"shuffle"];
@@ -761,7 +823,7 @@ static NSString *LMAccountCaptionText(id value) {
 - (void)savePlaybackSession {
     if (!_currentTrack || !_playbackQueue || _queueIndex < 0 || (NSUInteger)_queueIndex >= [_queue count] ||
         ![LMText([_currentTrack objectForKey:@"id"]) isEqualToString:LMText([[_queue objectAtIndex:(NSUInteger)_queueIndex] objectForKey:@"id"])]) return;
-    NSTimeInterval time = _resumePending ? _resumePosition : (_player.currentItem ? CMTimeGetSeconds(_player.currentTime) : 0);
+    NSTimeInterval time = [self selectedPlaybackPosition];
     if (!isfinite(time) || time < 0) return;
     if (!_resumePending) _resumePosition = time;
     [LMPlaybackSession saveTracks:_queue queue:_playbackQueue time:time origin:_queueOrigin ?: @"Tracks" wave:_waveMode waveSeedTrackID:_waveSeedTrackID directory:[LMPlaybackSession defaultDirectory] error:NULL];
@@ -779,6 +841,7 @@ static NSString *LMAccountCaptionText(id value) {
             _resumeSeekInFlight = NO;
             if (finished) { _resumePending = NO; if (_recovery.wantsPlayback) [_player play]; _playButton.title = _recovery.wantsPlayback ? @"Pause" : @"Play"; }
             else { _resumePending = NO; _playButton.title = @"Play"; }
+            [_selection transitionTo:finished && _recovery.wantsPlayback ? @"ready" : @"paused" position:[self selectedPlaybackPosition] generation:generation];
             [self savePlaybackSession];
         });
     }];
@@ -889,7 +952,11 @@ static NSString *LMAccountCaptionText(id value) {
     [self notifyLikeState];
 }
 - (void)publishCurrentTrack:(NSNotification *)notification {
-    if (_currentTrack && _player) [[NSNotificationCenter defaultCenter] postNotificationName:@"LMNowPlayingChanged" object:_currentTrack userInfo:[NSDictionary dictionaryWithObjectsAndKeys:_player, @"player", [NSNumber numberWithBool:_artworkFlipRight], @"artworkFlipRight", nil]];
+    if (_currentTrack && _player) {
+        NSMutableDictionary *info = [NSMutableDictionary dictionaryWithDictionary:[_selection userInfoForPlayer:_player]];
+        [info setObject:[NSNumber numberWithDouble:[self selectedPlaybackPosition]] forKey:@"position"];
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"LMNowPlayingChanged" object:_currentTrack userInfo:info];
+    }
 }
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
     if (context == self) {
@@ -920,11 +987,12 @@ static NSString *LMAccountCaptionText(id value) {
         [self showQueueStatus];
         [self prefetchNextTrack];
         if (_resumePending && _resumeGeneration == _playGeneration) [self beginRestoredSeek:item];
+        else [_selection transitionTo:_recovery.wantsPlayback ? @"ready" : @"paused" position:[self selectedPlaybackPosition] generation:_playGeneration];
     }
 }
 - (void)togglePlay {
     [self dismissKeyboard];
-    if (_streamRequest || _resumeSeekInFlight || (_resumePending && _resumeGeneration == _playGeneration && _player.currentItem)) { [self pauseOnline]; return; }
+    if (_streamRequest || _resumeSeekInFlight || (([_selection.state isEqual:@"preparing"] || [_selection.state isEqual:@"buffering"]) && _recovery.wantsPlayback) || (_resumePending && _resumeGeneration == _playGeneration && _player.currentItem)) { [self pauseOnline]; return; }
     if (!_player.currentItem) {
         if (_currentTrack && _queueIndex >= 0 && (NSUInteger)_queueIndex < [_queue count]) [self playIndex:_queueIndex];
         return;
@@ -939,6 +1007,7 @@ static NSString *LMAccountCaptionText(id value) {
     ++_playGeneration; _resumeSeekInFlight = NO;
     [self cancelStreamRequest]; [_player.currentItem cancelPendingSeeks];
     self.navigationItem.prompt = nil; [_player pause]; _playButton.title = @"Play";
+    [_selection advanceTo:@"paused" position:[self selectedPlaybackPosition] generation:_playGeneration];
     [self savePlaybackSession];
 }
 - (void)resumeOnline {
@@ -953,6 +1022,8 @@ static NSString *LMAccountCaptionText(id value) {
         return;
     }
     ++_playGeneration;
+    BOOL ready = _player.currentItem.status == AVPlayerItemStatusReadyToPlay && !_resumePending && !_resumeSeekInFlight;
+    [_selection advanceTo:ready ? @"ready" : @"buffering" position:[self selectedPlaybackPosition] generation:_playGeneration];
     NSError *error = nil;
     if (![[AVAudioSession sharedInstance] setActive:YES error:&error]) { [self playbackError:error]; return; }
     [[NSNotificationCenter defaultCenter] postNotificationName:@"LMOnlineWillPlay" object:self];
@@ -978,6 +1049,7 @@ static NSString *LMAccountCaptionText(id value) {
         [self invalidateWaveRequest];
         ++_playGeneration; _resumePending = NO; _resumeSeekInFlight = NO; _resumePosition = 0;
         [self cancelStreamRequest]; [_player.currentItem cancelPendingSeeks]; _queueIndex = index;
+        [_selection advanceTo:_recovery.wantsPlayback ? @"ready" : @"paused" position:0 generation:_playGeneration];
         [self showQueueStatus];
         [_player seekToTime:kCMTimeZero toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
     } else { if (_resumePending && index == _queueIndex) _resumePosition = 0; [self playIndex:index flipRight:YES]; }
@@ -989,7 +1061,7 @@ static NSString *LMAccountCaptionText(id value) {
     NSInteger index = _playbackQueue ? [LMLikedTracks nextIndexInQueue:_playbackQueue tracks:_queue allowedIDs:[self likedQueueMembership] automatically:YES] : -1;
     if (index >= 0) [self playIndex:index];
     else if (_waveMode) [self extendWave];
-    else { LMPlaybackRecoveryPause(&_recovery); _playButton.title = @"Play"; }
+    else { LMPlaybackRecoveryPause(&_recovery); _playButton.title = @"Play"; [_selection transitionTo:@"paused" position:[self selectedPlaybackPosition] generation:_playGeneration]; }
 }
 - (void)otherPlayback:(NSNotification *)notification { [self pauseOnline]; }
 - (void)restartCurrentSelection {
@@ -1134,6 +1206,7 @@ static NSString *LMAccountCaptionText(id value) {
     _search.delegate = nil;
     [_search release]; [_message release]; [_results release]; [_queue release];
     [_waveSeedTrackID release];
+    _selection.observer = nil; [_selection release];
     [_playButton release]; [_shuffleButton release]; [_currentTrack release]; [_userID release]; [_accountCaption release];
     [_scope release]; [_resultKind release];
     [_likedIDs release]; [_moreLikedButton release];

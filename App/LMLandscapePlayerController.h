@@ -28,6 +28,9 @@
     LMArtworkLoader *_artworkLoader;
     NSString *_displayedArtworkURI, *_displayedArtworkTrackID;
     BOOL _artworkFlipRight;
+    BOOL _audioLoading;
+    NSTimeInterval _selectedPosition;
+    UIActivityIndicatorView *_audioIndicator;
     UILabel *_titleLabel, *_artistLabel, *_timeLabel;
     UISlider *_position;
     UIButton *_previousButton, *_playButton, *_nextButton, *_likeButton, *_doneButton;

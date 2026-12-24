@@ -5,7 +5,7 @@
  * Coordinates are points in the player view, excluding navigation/tool bars. */
 typedef struct { float x, y, width, height; } LMPlayerRect;
 typedef struct {
-    LMPlayerRect cover, title, artist, progress, repeat, time, wave, status, like, done;
+    LMPlayerRect cover, title, artist, progress, repeat, time, wave, status, like, done, loading;
     float contentHeight;
 } LMPlayerLayout;
 LMPlayerLayout LMPlayerLayoutMake(float width, float height);

@@ -436,3 +436,33 @@ manifests live in `build/preview-manifests/`. Both orientations were reviewed;
 landscape has no Wave/Shuffle and plain-blue Done/Liked share the right column.
 These are approximate shared-geometry previews, not UIKit screenshots. Actual
 audio continuity, lock/unlock timing and flip smoothness still need3GS feedback.
+
+
+## Release 0.2.14
+
+IPA: `build/releases/LocalMusic-0.2.14.ipa`, 822625 bytes. SHA256:
+`f88f7e3e91e43c7b5b80b4d37d7f911adc123891a21383bd19b34755b2532d12`.
+Version/build0.2.14/16. ARMv7/iOS6 and SHA1/SHA256 CodeDirectory222 pages
+verified. All frozen application/resource and preview input hashes match.
+
+Final local suites passed: Python87, Selection32, Content253, Liked433,
+Queue6549 and Session126. Selection contracts cover immediate observer updates,
+superseded generations, reentrant selection, pause/retry and checkpoints. The
+content integration warms cover/lyrics in disk cache, creates a fresh client,
+selects a track without complete cached audio and verifies cached metadata is
+available while the selection remains preparing. Late audio completion cannot
+mark a newer selection ready. Artwork-loader tests cover pending/completed state.
+These are host contracts with fixtures, not a UIKit/AVPlayer execution test.
+
+Final SDK6.1 static analysis was clean: Online95.31s, Selection2.19s,
+portrait47.34s, landscape38.91s, ArtworkLoader1.78s. The final package compiled
+against SDK6.1. No new live account requests were made for this presentation/state
+change; unchanged Catalog/transport retain the0.2.12 baseline described above.
+
+The PNG-only preview archive is518729 bytes and contains six images, including
+portrait and landscape preparation scenes; both loading images were visually
+reviewed. Inputs and artifacts are hash checked. These remain approximate shared
+geometry previews, visibly labeled NOT UIKIT. Physical selection feedback,
+audio arrival, lock/unlock timing and flip smoothness still need3GS confirmation.
+Only complete MP3s are reusable cache entries; partial audio resume/reassembly
+was not added in this release.

@@ -3,12 +3,13 @@
 #import "LMLandscapePlayerController.h"
 #import "LMNowPlayingController.h"
 #import "LMPlaybackRecovery.h"
+#import "LMPlaybackSelection.h"
 @class LMFileDownload;
 @class LMStreamProxy;
 @class LMPlaybackQueue;
 @class LMAPIRequest;
 
-@interface LMOnlineController : UITableViewController <UISearchBarDelegate, UIAlertViewDelegate, UIActionSheetDelegate, UIGestureRecognizerDelegate, LMLandscapePlayerControls, LMNowPlayingActions> {
+@interface LMOnlineController : UITableViewController <UISearchBarDelegate, UIAlertViewDelegate, UIActionSheetDelegate, UIGestureRecognizerDelegate, LMLandscapePlayerControls, LMNowPlayingActions, LMPlaybackSelectionObserver> {
     NSArray *_results;
     NSArray *_queue;
     NSInteger _queueIndex;
@@ -20,6 +21,7 @@
     UIBarButtonItem *_playButton;
     UIBarButtonItem *_shuffleButton;
     NSDictionary *_currentTrack;
+    LMPlaybackSelection *_selection;
     NSString *_userID;
     NSString *_accountCaption;
     BOOL _resumePending, _resumeSeekInFlight;

@@ -15,4 +15,5 @@
 - (id)initWithClient:(LMContentClient *)client;
 - (void)loadURI:(NSString *)uri completion:(LMAPICompletion)completion;
 - (void)cancel;
+- (BOOL)isLoading;
 @end

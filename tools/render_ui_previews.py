@@ -9,6 +9,7 @@ import base64
 import hashlib
 import html
 import json
+import math
 import os
 from pathlib import Path
 import plistlib
@@ -19,7 +20,7 @@ import tempfile
 from import_legacy_assets import decode_preview, png_dimensions, png_chunks, chunk, SIGNATURE
 
 ROOT = Path(__file__).resolve().parents[1]
-FIELDS = ('cover', 'title', 'artist', 'progress', 'repeat', 'time', 'wave', 'status', 'like', 'done')
+FIELDS = ('cover', 'title', 'artist', 'progress', 'repeat', 'time', 'wave', 'status', 'like', 'done', 'loading')
 CASES = ((320, 372, False), (320, 392, False), (480, 320, True))
 
 
@@ -91,7 +92,17 @@ def icon(frame, name):
         frame[0]+(frame[2]-width)/2,frame[1]+(frame[3]-height)/2,width,height,payload)
 
 
-def svg_preview(layout, version, scroll=0):
+def spinner(frame):
+    x,y,w,h=frame;cx=x+w/2;cy=y+h/2
+    pieces=['<g aria-label="Loading audio">']
+    for i in range(12):
+        a=i*math.pi/6
+        pieces.append('<line x1="%g" y1="%g" x2="%g" y2="%g" stroke="#666" stroke-width="2" opacity="%g"/>' %
+            (cx+5*math.cos(a),cy+5*math.sin(a),cx+8*math.cos(a),cy+8*math.sin(a),.15+.85*i/11))
+    return ''.join(pieces)+'</g>'
+
+
+def svg_preview(layout, version, scroll=0, preparing=False):
     width, view_height = layout['width'], layout['height']
     phone_height = view_height+108  # status20 + navigation44 + toolbar44.
     footer = 64
@@ -111,20 +122,22 @@ def svg_preview(layout, version, scroll=0):
              '<g transform="translate(0,%g)">' % (64-scroll)]
     cover = layout['cover']
     parts += [rect(cover,'#e8ebee','#cbd1d7',2), text(cover,'ARTWORK',20,'#929ba6','bold'),
-              text(layout['title'],'Current track',16,'#222','bold'),
+              text(layout['title'],'Selected track' if preparing else 'Current track',16,'#222','bold'),
               text(layout['artist'],'Artist',14,'#0066cc')]
+    fraction = 0 if preparing else .37
+    if preparing: parts.append(spinner(layout['loading']))
     x,y,w,h = layout['progress']
     parts += [rect([x+2,y+h/2-2,w-4,4],'#c4cbd3',None,2),
-              rect([x+2,y+h/2-2,(w-4)*.37,4],'#4483cf',None,2),
-              '<circle cx="%g" cy="%g" r="8" fill="#f7f7f7" stroke="#9ca3ac"/>' % (x+2+(w-4)*.37,y+h/2)]
+              rect([x+2,y+h/2-2,(w-4)*fraction,4],'#4483cf',None,2),
+              '<circle cx="%g" cy="%g" r="8" fill="#f7f7f7" stroke="#9ca3ac"/>' % (x+2+(w-4)*fraction,y+h/2)]
     repeat = layout['repeat']
     asset = ROOT/'App/Assets/player_repeat_off.png'
     if asset.is_file():
         payload = base64.b64encode(decode_preview(asset.read_bytes())).decode('ascii')
         parts.append('<image x="%g" y="%g" width="21" height="16" xlink:href="data:image/png;base64,%s"/>' %
                      (repeat[0]+(repeat[2]-21)/2,repeat[1]+(repeat[3]-16)/2,payload))
-    parts += [text(layout['time'],'1:23 / 3:45',12,'#555'),button(layout['wave'],'My Wave'),
-              text(layout['status'],'Lyrics unavailable',12,'#555')]
+    parts += [text(layout['time'],'0:00 / 3:45' if preparing else '1:23 / 3:45',12,'#555'),button(layout['wave'],'My Wave'),
+              text(layout['status'],'Cached lyrics' if preparing else 'Lyrics unavailable',12,'#555')]
     bottom = layout['contentHeight']
     for number, line in enumerate(('Lyrics appear here when available.', 'Tap a timed line to seek.')):
         parts.append(text([8,bottom+number*32,width-16,32],line,14,'#333'))
@@ -140,11 +153,11 @@ def svg_preview(layout, version, scroll=0):
               rect([0,phone_height,width,footer],'#fff4d8'),
               text([0,phone_height+4,width,18],'LAYOUT PREVIEW — NOT UIKIT',11,'#664900','bold'),
               text([0,phone_height+22,width,16], 'LocalMusic %s · view %d×%d points' % (version,width,view_height),10,'#665b44'),
-              text([0,phone_height+38,width,18],'Shared frames; approximate fonts and controls.',10,'#665b44'),'</g></svg>']
+              text([0,phone_height+38,width,18],'Audio pending; selected metadata visible.' if preparing else 'Shared frames; approximate fonts and controls.',10,'#665b44'),'</g></svg>']
     return ''.join(parts)
 
 
-def svg_landscape(layout, version):
+def svg_landscape(layout, version, preparing=False):
     width,height=layout['width'],layout['height']
     footer=64
     parts=['<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="%d" height="%d" viewBox="0 0 %d %d">' %
@@ -153,14 +166,16 @@ def svg_landscape(layout, version):
            '<stop offset="1" stop-color="#e6edf6"/></linearGradient></defs>',
            '<g font-family="Nimbus Sans, sans-serif">',rect([0,0,width,height+footer],'#fff'),
            rect(layout['cover'],'#e8ebee','#cbd1d7',2),text(layout['cover'],'ARTWORK',20,'#929ba6','bold'),
-           text(layout['title'],'Current track',18,'#222','bold'),text(layout['artist'],'Artist',14,'#0066cc'),
+           text(layout['title'],'Selected track' if preparing else 'Current track',18,'#222','bold'),text(layout['artist'],'Artist',14,'#0066cc'),
            text(layout['done'],'Done',15,'#0d5cb8','bold')]
+    fraction = 0 if preparing else .37
+    if preparing: parts.append(spinner(layout['loading']))
     x,y,w,h=layout['progress']
     parts += [rect([x+2,y+h/2-2,w-4,4],'#c4cbd3',None,2),
-              rect([x+2,y+h/2-2,(w-4)*.37,4],'#4483cf',None,2),
-              '<circle cx="%g" cy="%g" r="8" fill="#f7f7f7" stroke="#9ca3ac"/>' % (x+2+(w-4)*.37,y+h/2)]
+              rect([x+2,y+h/2-2,(w-4)*fraction,4],'#4483cf',None,2),
+              '<circle cx="%g" cy="%g" r="8" fill="#f7f7f7" stroke="#9ca3ac"/>' % (x+2+(w-4)*fraction,y+h/2)]
     tx,ty,tw,th=layout['time']
-    parts.append('<text x="%g" y="%g" font-size="12" fill="#555" text-anchor="end">1:23 / 3:45</text>' % (tx+tw,ty+th/2+4))
+    parts.append('<text x="%g" y="%g" font-size="12" fill="#555" text-anchor="end">%s</text>' % (tx+tw,ty+th/2+4,'0:00 / 3:45' if preparing else '1:23 / 3:45'))
     top=layout['title'][1]
     center=x+w/2
     step=min(54,(w-44)/2)
@@ -171,7 +186,7 @@ def svg_landscape(layout, version):
               rect([0,height,width,footer],'#fff4d8'),
               text([0,height+4,width,18],'LAYOUT PREVIEW — NOT UIKIT',11,'#664900','bold'),
               text([0,height+22,width,16],'LocalMusic %s · view %d×%d points' % (version,width,height),10,'#665b44'),
-              text([0,height+38,width,18],'Shared frames; approximate fonts and controls.',10,'#665b44'),'</g></svg>']
+              text([0,height+38,width,18],'Audio pending; selected metadata visible.' if preparing else 'Shared frames; approximate fonts and controls.',10,'#665b44'),'</g></svg>']
     return ''.join(parts)
 
 
@@ -191,12 +206,15 @@ def generate(output, png='required'):
     with tempfile.TemporaryDirectory(prefix='localmusic-preview-render-') as name:
         scratch = Path(name)
         for index, layout in enumerate(geometry()):
-            variants = [('landscape-3gs' if layout['landscape'] else 'portrait-3gs' if index == 0 else 'portrait-view392',0)]
+            variants = [('landscape-3gs' if layout['landscape'] else 'portrait-3gs' if index == 0 else 'portrait-view392',0,False)]
             if index == 0:
-                variants.append(('portrait-3gs-controls',max(0,layout['contentHeight']-layout['height'])))
-            for title, scroll in variants:
+                variants.append(('portrait-3gs-controls',max(0,layout['contentHeight']-layout['height']),False))
+                variants.append(('portrait-3gs-loading',0,True))
+            elif layout['landscape']:
+                variants.append(('landscape-3gs-loading',0,True))
+            for title, scroll, preparing in variants:
                 source = scratch/(title+'.svg')
-                source.write_text(svg_landscape(layout,version) if layout['landscape'] else svg_preview(layout,version,scroll),encoding='utf-8')
+                source.write_text(svg_landscape(layout,version,preparing) if layout['landscape'] else svg_preview(layout,version,scroll,preparing),encoding='utf-8')
                 target = output/(title+'.png')
                 result = subprocess.run([convert,'-background','white',str(source),'-strip',str(target)],
                                         capture_output=True,text=True,timeout=45)
@@ -206,7 +224,7 @@ def generate(output, png='required'):
                 target.write_bytes(SIGNATURE+b''.join(chunk(kind,value) for kind,value in chunks
                     if kind not in (b'tIME',b'tEXt',b'zTXt',b'iTXt')))
                 entries.append(dict(name=title,view_bounds=[layout['width'],layout['height']],
-                    scroll=scroll,frames={key:layout[key] for key in FIELDS},artifacts=[target.name]))
+                    scroll=scroll,playback_state='preparing' if preparing else 'ready',frames={key:layout[key] for key in FIELDS},artifacts=[target.name]))
     if any(sha256(ROOT/path) != value for path,value in inputs.items()):
         raise RuntimeError('Preview inputs changed during rendering; regenerate after source freeze.')
     notice = ('Approximate layout previews, not UIKit screenshots. Player rectangles come from '

@@ -19,11 +19,12 @@ BIN = ROOT / 'toolchain/linux/iphone/bin'
 SUITES = {
     'search': ('Search', ['App/LMSearchJSON.m', 'App/LMSearchResults.m', 'tests/host/SearchJSONContractTests.m']),
     'api': ('API', ['App/LMAPIClient.m', 'App/LMSearchJSON.m', 'App/LMSearchResults.m', 'App/LMDiagnosticReport.m', 'App/LMTransportRules.c', 'tests/host/APIContractTests.m']),
-    'content': ('Content', ['App/LMContentClient.m', 'App/LMArtworkLoader.m', 'App/LMDiskCache.m', 'App/LMTransportRules.c', 'tests/host/ContentContractTests.m']),
+    'content': ('Content', ['App/LMContentClient.m', 'App/LMArtworkLoader.m', 'App/LMPlaybackSelection.m', 'App/LMPlaybackQueue.m', 'App/LMDiskCache.m', 'App/LMTransportRules.c', 'tests/host/ContentContractTests.m']),
     'catalog': ('Catalog', ['App/LMAPIClient.m', 'App/LMSearchJSON.m', 'App/LMSearchResults.m', 'App/LMDiagnosticReport.m', 'App/LMCatalogClient.m', 'App/LMTransportRules.c',
                              'tests/host/CatalogContractTests.m']),
     'session': ('Session', ['App/LMPlaybackSession.m', 'App/LMPlaybackQueue.m', 'tests/host/SessionContractTests.m']),
     'liked': ('Liked', ['App/LMLikedTracks.m', 'App/LMPlaybackQueue.m', 'App/LMPlaybackSession.m', 'tests/host/LikedTracksContractTests.m']),
+    'selection': ('Selection', ['App/LMPlaybackSelection.m', 'App/LMPlaybackQueue.m', 'tests/host/PlaybackSelectionContractTests.m']),
     'queue': ('Queue', ['App/LMPlaybackQueue.m', 'tests/host/QueueContractTests.m']),
     'audio': ('Audio', ['App/LMAudioCoordinator.m', 'tests/host/AudioCoordinatorTests.m']),
     'library': ('Library', ['App/LMLibraryIndex.m', 'tests/host/LibraryContractTests.m']),

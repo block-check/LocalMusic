@@ -12,6 +12,8 @@ static void check(float width, float height) {
     assert(p.progress.y + p.progress.height <= p.repeat.y);
     assert(p.repeat.width >= 44 && p.repeat.height >= 44);
     assert(p.wave.height >= 44 && p.wave.width >= 44);
+    assert(end(p.repeat) <= p.loading.x && end(p.loading) <= p.time.x);
+    assert(p.loading.width == 20 && p.loading.height == 20);
     assert(end(p.repeat) <= p.time.x && end(p.time) <= p.wave.x);
     assert(p.time.y >= p.repeat.y && p.time.y + p.time.height <= p.repeat.y + p.repeat.height);
     assert(p.status.y >= p.repeat.y + p.repeat.height);

@@ -84,6 +84,11 @@ static NSString *LMLandscapeTime(double seconds) {
     _timeLabel.textAlignment = NSTextAlignmentRight;
     _timeLabel.backgroundColor = [UIColor clearColor];
     [self.view addSubview:_timeLabel];
+    _audioIndicator = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleGray];
+    _audioIndicator.hidesWhenStopped = YES;
+    _audioIndicator.accessibilityLabel = @"Loading audio";
+    _audioIndicator.isAccessibilityElement = YES;
+    [self.view addSubview:_audioIndicator];
     _previousButton = [[self iconButton:@"player_prev" title:@"Previous" action:@selector(previous)] retain];
     _playButton = [[self iconButton:@"player_play" title:@"Play" action:@selector(togglePlay)] retain];
     _nextButton = [[self iconButton:@"player_next" title:@"Next" action:@selector(next)] retain];
@@ -104,6 +109,7 @@ static NSString *LMLandscapeTime(double seconds) {
     _artistLabel.frame = LMLandscapeRect(layout.artist);
     _position.frame = LMLandscapeRect(layout.progress);
     _timeLabel.frame = LMLandscapeRect(layout.time);
+    _audioIndicator.frame = LMLandscapeRect(layout.loading);
     CGFloat center = x + right / 2, step = MIN(54.0, (right - 44) / 2);
     _previousButton.frame = CGRectMake(center - step - 22, top + 168, 44, 44);
     _playButton.frame = CGRectMake(center - 22, top + 168, 44, 44);
@@ -140,6 +146,7 @@ static NSString *LMLandscapeTime(double seconds) {
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(likeStateChanged:) name:@"LMLikeStateChanged" object:nil];
     [_controls refreshLikeState];
     [self loadTrack];
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"LMRequestNowPlaying" object:self];
     if (!_timeObserver) {
         _timeObserver = [[_player addPeriodicTimeObserverForInterval:CMTimeMake(1, 4) queue:dispatch_get_main_queue() usingBlock:^(CMTime time) {
             if (_visible) [self updatePosition:CMTimeGetSeconds(time)];
@@ -168,6 +175,7 @@ static NSString *LMLandscapeTime(double seconds) {
 }
 - (void)viewWillDisappear:(BOOL)animated {
     _visible = NO;
+    [_audioIndicator stopAnimating];
     [_artworkLoader cancel];
     _transition.ready = false;
     [_orientationTimer invalidate]; [_orientationTimer release]; _orientationTimer = nil;
@@ -196,7 +204,12 @@ static NSString *LMLandscapeTime(double seconds) {
     if (!notification.object) { [self closeManually:NO]; return; }
     if (![notification.object isKindOfClass:[NSDictionary class]]) return;
     _artworkFlipRight = [[notification.userInfo objectForKey:@"artworkFlipRight"] boolValue];
-    if ([_track isEqual:notification.object]) { [self loadArtwork]; [self updateLikeState]; return; }
+    NSString *state = [notification.userInfo objectForKey:@"playbackState"];
+    _audioLoading = [state isEqual:@"preparing"] || [state isEqual:@"buffering"];
+    id position = [notification.userInfo objectForKey:@"position"];
+    if ([position isKindOfClass:[NSNumber class]] && isfinite([position doubleValue]) && [position doubleValue] >= 0) _selectedPosition = [position doubleValue];
+    if (_audioLoading) [_audioIndicator startAnimating]; else [_audioIndicator stopAnimating];
+    if ([_track isEqual:notification.object]) { if (![_artworkLoader isLoading]) [self loadArtwork]; [self updateLikeState]; [self updatePosition:CMTimeGetSeconds(_player.currentTime)]; return; }
     [_track release]; _track = [notification.object copy];
     _seeking = NO;
     [self loadTrack];
@@ -260,22 +273,23 @@ static NSString *LMLandscapeTime(double seconds) {
 }
 - (void)updatePosition:(double)seconds {
     AVPlayerItem *item = _player.currentItem;
+    if (!item || _audioLoading) seconds = _selectedPosition;
     double duration = item ? CMTimeGetSeconds(item.duration) : NAN;
     BOOL validDuration = isfinite(duration) && duration > 0;
-    _position.enabled = validDuration;
+    _position.enabled = !_audioLoading && item.status == AVPlayerItemStatusReadyToPlay && validDuration;
     if (validDuration) _position.maximumValue = (float)duration;
     if (!_seeking && isfinite(seconds)) _position.value = (float)MAX(0, seconds);
     double total = duration;
     id metadataDuration = [_track objectForKey:@"durationMs"];
     if ((!isfinite(total) || total <= 0) && [metadataDuration isKindOfClass:[NSNumber class]] && [metadataDuration doubleValue] > 0) total = [metadataDuration doubleValue] / 1000.0;
     _timeLabel.text = [NSString stringWithFormat:@"%@ / %@", LMLandscapeTime(seconds), isfinite(total) && total > 0 ? LMLandscapeTime(total) : @"–:––"];
-    BOOL playing = _player.rate > 0;
+    BOOL playing = _audioLoading || _player.rate > 0;
     NSString *asset = playing ? @"player_pause" : @"player_play";
     UIImage *image = [LMVisualAssets image:asset];
     [_playButton setImage:image forState:UIControlStateNormal];
     [_playButton setImage:[LMVisualAssets image:[asset stringByAppendingString:@"_pressed"]] forState:UIControlStateHighlighted];
     [_playButton setTitle:image ? nil : (playing ? @"Pause" : @"Play") forState:UIControlStateNormal];
-    _playButton.accessibilityLabel = playing ? @"Pause" : @"Play";
+    _playButton.accessibilityLabel = _audioLoading ? @"Cancel loading" : (playing ? @"Pause" : @"Play");
 }
 - (void)updateLikeState {
     BOOL liked = [_controls isCurrentTrackLiked];
@@ -294,7 +308,7 @@ static NSString *LMLandscapeTime(double seconds) {
     _seeking = NO;
     AVPlayerItem *item = _player.currentItem;
     double duration = item ? CMTimeGetSeconds(item.duration) : NAN;
-    if (isfinite(duration) && duration > 0) [_player seekToTime:CMTimeMakeWithSeconds(MIN(duration, MAX(0, _position.value)), 600)];
+    if (!_audioLoading && item.status == AVPlayerItemStatusReadyToPlay && isfinite(duration) && duration > 0) [_player seekToTime:CMTimeMakeWithSeconds(MIN(duration, MAX(0, _position.value)), 600)];
 }
 - (void)previous { if (!_closing) [_controls landscapePlayerPrevious:self]; }
 - (void)togglePlay { if (!_closing) [_controls landscapePlayerTogglePlay:self]; [self updatePosition:CMTimeGetSeconds(_player.currentTime)]; }
@@ -334,6 +348,7 @@ static NSString *LMLandscapeTime(double seconds) {
     if (!self.presentingViewController && !_transition.dismissing && !_transition.finished) [self finishClosing];
 }
 - (void)dealloc {
+    [_audioIndicator release];
     [_artworkLoader cancel]; [_artworkLoader release];
     [_displayedArtworkURI release]; [_displayedArtworkTrackID release];
     [[NSNotificationCenter defaultCenter] removeObserver:self];

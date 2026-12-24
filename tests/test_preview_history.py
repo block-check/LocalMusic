@@ -18,6 +18,19 @@ spec.loader.exec_module(renderer)
 class PreviewHistoryTests(unittest.TestCase):
     @unittest.skipUnless(all((ROOT/'toolchain/linux/iphone/bin'/tool).is_file() for tool in ('clang','lli')),
                          'LLVM tools required for actual layout rendering')
+    def test_loading_page_shows_new_metadata_zero_progress_and_native_indicator(self):
+        layouts=renderer.geometry()
+        for landscape in (False,True):
+            layout=next(item for item in layouts if bool(item['landscape'])==landscape)
+            source=renderer.svg_landscape(layout,'test',True) if landscape else renderer.svg_preview(layout,'test',0,True)
+            image=ET.fromstring(source);ns={'s':'http://www.w3.org/2000/svg'}
+            labels=[''.join(node.itertext()) for node in image.findall('.//s:text',ns)]
+            self.assertIn('Selected track',labels);self.assertIn('0:00 / 3:45',labels)
+            self.assertTrue(any(node.get('aria-label')=='Loading audio' for node in image.findall('.//s:g',ns)))
+            if landscape:self.assertNotIn('My Wave',labels)
+
+    @unittest.skipUnless(all((ROOT/'toolchain/linux/iphone/bin'/tool).is_file() for tool in ('clang','lli')),
+                         'LLVM tools required for actual layout rendering')
     def test_landscape_done_liked_are_text_only_without_wave_shuffle(self):
         layout=next(item for item in renderer.geometry() if item['landscape'])
         image=ET.fromstring(renderer.svg_landscape(layout,'test'))

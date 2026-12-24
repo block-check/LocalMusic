@@ -19,6 +19,7 @@ LMPlayerLayout LMPlayerLayoutMake(float width, float height) {
     layout.progress = rect(8, y + 88, width - 16, 24);
     layout.repeat = rect(8, row, 44, 44);
     layout.time = rect((width - timeWidth) / 2, row + 12, timeWidth, 20);
+    layout.loading = rect(61, row + 12, 20, 20);
     layout.wave = rect(width - 88, row, 80, 44);
     layout.status = rect(8, row + 48, width - 16, 32);
     layout.contentHeight = layout.status.y + layout.status.height + 8;
@@ -37,6 +38,7 @@ LMPlayerLayout LMPlayerLayoutMakeLandscape(float width, float height) {
     layout.progress = rect(x, top + 116, right, 32);
     layout.time = rect(x, top + 146, right, 20);
     layout.done = rect(width - 76, 0, 68, 44);
+    layout.loading = rect(x, 8, 20, 20);
     layout.like = rect(width - 76, top + 212, 68, 44);
     layout.contentHeight = height;
     return layout;

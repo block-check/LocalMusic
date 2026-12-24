@@ -1,6 +1,6 @@
 #import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
-@class LMArtworkLoader;
+@class LMArtworkLoader, LMContentRequest;
 
 @protocol LMNowPlayingActions <NSObject>
 - (void)toggleLike;
@@ -18,6 +18,9 @@
     LMArtworkLoader *_artworkLoader;
     NSString *_displayedArtworkURI, *_displayedArtworkTrackID;
     BOOL _artworkFlipRight, _contentLoaded;
+    BOOL _audioLoading;
+    UIActivityIndicatorView *_audioIndicator;
+    LMContentRequest *_lyricsRequest;
     UIButton *_waveButton;
     UILabel *_caption;
     UILabel *_artistLabel;

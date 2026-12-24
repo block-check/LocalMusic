@@ -6,7 +6,9 @@ and the version directories contain only PNG images. Hash manifests are stored
 separately in `build/preview-manifests/VERSION.json`. New
 versions leave earlier directories intact; rebuilding the same version refreshes
 only that version's working previews. Open the PNGs locally to review portrait,
-scrolled controls and landscape without installing the IPA. Build artifacts
+scrolled controls and landscape without installing the IPA. Version0.2.14 adds
+portrait and landscape loading scenes, for six PNGs in total. The spinner and
+selected metadata illustrate preparation before audio is ready. Build artifacts
 remain outside Git. The first archived preview is0.2.12; earlier builds did not
 generate these previews.
 

@@ -45,6 +45,11 @@
   Refresh server refs on cold startup and explicit Liked entry, construct a
   fresh queue on selection, and do not interrupt current audio on list refresh.
 - New selections must supersede stalled preparation. My Wave appends history.
+  Publish selected-track metadata before audio preparation. The selected page
+  exists even without a complete cached MP3; cover/lyrics cache loads run
+  independently. Keep the AVPlayer identity stable, detach the previous item,
+  guard late completions by generation and publish audio phase separately.
+  Ready events must not reset cached artwork or reload the same track's content.
 - Local Music is optional behind `--local-library`, excluded by default.
 - Media redirects are explicit: only streaming307/308, at most three hops,
   validated HTTPS media families and fresh credential-free request headers.

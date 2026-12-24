@@ -7,6 +7,7 @@
     return self;
 }
 - (NSString *)URI { return _URI; }
+- (BOOL)isLoading { return _request != nil; }
 - (void)cancel {
     ++_generation;
     LMContentRequest *request = _request; _request = nil;

@@ -101,6 +101,11 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
     _positionLabel.textColor = [UIColor darkGrayColor];
     _positionLabel.adjustsFontSizeToFitWidth = YES;
     [metadata addSubview:_positionLabel];
+    _audioIndicator = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleGray];
+    _audioIndicator.hidesWhenStopped = YES;
+    _audioIndicator.accessibilityLabel = @"Loading audio";
+    _audioIndicator.isAccessibilityElement = YES;
+    [metadata addSubview:_audioIndicator];
     _repeatButton = [[LMVisualAssets nativeSizeButtonWithAsset:@"player_repeat_off" label:@"Repeat" target:self action:@selector(toggleRepeat)] retain];
     [metadata addSubview:_repeatButton];
     [self updateRepeatButton];
@@ -128,6 +133,7 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
     _artistLabel.frame = LMNowRect(layout.artist);
     _position.frame = LMNowRect(layout.progress);
     _positionLabel.frame = LMNowRect(layout.time);
+    _audioIndicator.frame = LMNowRect(layout.loading);
     _positionLabel.textAlignment = NSTextAlignmentCenter;
     _repeatButton.frame = LMNowRect(layout.repeat);
     [LMVisualAssets alignNativeSizeButton:_repeatButton centerX:22];
@@ -163,16 +169,24 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
 - (void)openArtist { [_actions showArtistsForTrack:_track]; }
 - (void)trackChanged:(NSNotification *)notification {
     id track = notification.object;
-    if (![track isKindOfClass:[NSDictionary class]]) return;
+    if (![track isKindOfClass:[NSDictionary class]]) { _audioLoading = NO; [_audioIndicator stopAnimating]; return; }
     _artworkFlipRight = [[notification.userInfo objectForKey:@"artworkFlipRight"] boolValue];
-    if (_contentLoaded && [_track isEqual:track]) { [self loadArtwork]; [self updateLikeButton]; return; }
+    NSString *state = [notification.userInfo objectForKey:@"playbackState"];
+    _audioLoading = [state isEqual:@"preparing"] || [state isEqual:@"buffering"];
+    id position = [notification.userInfo objectForKey:@"position"];
+    if ([position isKindOfClass:[NSNumber class]] && isfinite([position doubleValue]) && [position doubleValue] >= 0) _initialPlaybackPosition = [position doubleValue];
+    if (_audioLoading) [_audioIndicator startAnimating]; else [_audioIndicator stopAnimating];
+    if (_contentLoaded && [_track isEqual:track]) { if (![_artworkLoader isLoading]) [self loadArtwork]; [self updateLikeButton]; [self updatePosition:CMTimeGetSeconds(_player.currentTime)]; return; }
     [_track release]; _track = [track copy];
+    _seeking = NO;
     if ([self isViewLoaded]) [self loadContent];
+    [self updatePosition:CMTimeGetSeconds(_player.currentTime)];
     if (_visible) { [_actions refreshLikeState]; [self updateLikeButton]; }
 }
 - (void)loadContent {
     _contentLoaded = YES;
     NSUInteger generation = ++_generation;
+    [_lyricsRequest cancel]; [_lyricsRequest release]; _lyricsRequest = nil;
     _highlightedLine = -1; _following = NO;
     [_lines release]; _lines = nil;
     [_lyricsTable setContentOffset:CGPointZero animated:NO];
@@ -195,8 +209,12 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
     _status.text = @"Loading lyrics…";
     id rawID = [_track objectForKey:@"id"];
     NSString *trackID = [rawID isKindOfClass:[NSString class]] ? rawID : ([rawID isKindOfClass:[NSNumber class]] ? [rawID stringValue] : nil);
-    if ([trackID length]) [[LMContentClient sharedClient] lyricsForTrack:_track completion:^(id result, NSError *error) {
+    if ([trackID length]) {
+    __block BOOL completed = NO;
+    LMContentRequest *request = [[LMContentClient sharedClient] lyricsForTrack:_track completion:^(id result, NSError *error) {
+        completed = YES;
         if (generation != _generation) return;
+        [_lyricsRequest release]; _lyricsRequest = nil;
         if (error) { _status.text = [error localizedDescription]; return; }
         id lines = [result isKindOfClass:[NSDictionary class]] ? [result objectForKey:@"lines"] : nil;
         [_lines release]; _lines = [lines isKindOfClass:[NSArray class]] ? [lines copy] : nil;
@@ -209,6 +227,8 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
         } else _status.text = [_lines count] ? @"Tap a timed line to seek." : @"Lyrics not found.";
         [_lyricsTable reloadData];
     }];
+    if (!completed && generation == _generation) _lyricsRequest = [request retain];
+    }
     [self loadArtwork];
 }
 - (void)displayArtwork:(UIImage *)image URI:(NSString *)uri trackID:(NSString *)trackID flipRight:(BOOL)flipRight {
@@ -274,6 +294,9 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
 }
 - (void)viewWillDisappear:(BOOL)animated {
     _visible = NO;
+    [_audioIndicator stopAnimating];
+    if (_lyricsRequest) _contentLoaded = NO;
+    [_lyricsRequest cancel]; [_lyricsRequest release]; _lyricsRequest = nil;
     [_artworkLoader cancel];
     [[NSNotificationCenter defaultCenter] removeObserver:self name:UIApplicationWillResignActiveNotification object:nil];
     [[NSNotificationCenter defaultCenter] removeObserver:self name:UIApplicationDidBecomeActiveNotification object:nil];
@@ -290,13 +313,13 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
 - (void)follow { _following = YES; _highlightedLine = -2; [self updatePosition:CMTimeGetSeconds(_player.currentTime)]; }
 - (void)scrubBegin { _seeking = YES; }
 - (void)scrubCancel { _seeking = NO; }
-- (void)scrubEnd { _seeking = NO; [_player seekToTime:CMTimeMakeWithSeconds(_position.value, 600)]; }
+- (void)scrubEnd { _seeking = NO; if (!_audioLoading && _player.currentItem.status == AVPlayerItemStatusReadyToPlay) [_player seekToTime:CMTimeMakeWithSeconds(_position.value, 600)]; }
 - (void)updatePosition:(double)seconds {
     AVPlayerItem *item = _player.currentItem;
-    if (!item) seconds = _initialPlaybackPosition;
+    if (!item || _audioLoading) seconds = _initialPlaybackPosition;
     if (!isfinite(seconds)) return;
     double duration = item ? CMTimeGetSeconds(item.duration) : NAN;
-    _position.enabled = isfinite(duration) && duration > 0;
+    _position.enabled = !_audioLoading && item.status == AVPlayerItemStatusReadyToPlay && isfinite(duration) && duration > 0;
     if (_position.enabled) _position.maximumValue = (float)duration;
     if (!_seeking) _position.value = (float)seconds;
     double total = duration;
@@ -329,11 +352,13 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
     return cell;
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (indexPath.row < 0 || (NSUInteger)indexPath.row >= _lines.count) { [tableView deselectRowAtIndexPath:indexPath animated:NO]; return; }
     id time = [[_lines objectAtIndex:indexPath.row] objectForKey:@"time"];
-    if ([time isKindOfClass:[NSNumber class]] && [time doubleValue] >= 0) [_player seekToTime:CMTimeMakeWithSeconds([time doubleValue], 600)];
+    if (!_audioLoading && _player.currentItem && _player.currentItem.status == AVPlayerItemStatusReadyToPlay && [time isKindOfClass:[NSNumber class]] && [time doubleValue] >= 0) [_player seekToTime:CMTimeMakeWithSeconds([time doubleValue], 600)];
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
 }
 - (void)dealloc {
+    [_lyricsRequest cancel]; [_lyricsRequest release]; [_audioIndicator release];
     [_artworkLoader cancel]; [_artworkLoader release];
     [_displayedArtworkURI release]; [_displayedArtworkTrackID release]; [_waveButton release];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
