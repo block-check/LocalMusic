@@ -87,15 +87,9 @@ static NSString *LMLandscapeTime(double seconds) {
     _previousButton = [[self iconButton:@"player_prev" title:@"Previous" action:@selector(previous)] retain];
     _playButton = [[self iconButton:@"player_play" title:@"Play" action:@selector(togglePlay)] retain];
     _nextButton = [[self iconButton:@"player_next" title:@"Next" action:@selector(next)] retain];
-    _shuffleButton = [(UIButton *)[LMVisualAssets shuffleButtonWithTarget:self action:@selector(toggleShuffle)].customView retain];
-    _shuffleButton.titleLabel.font = [UIFont boldSystemFontOfSize:15];
-    [self.view addSubview:_shuffleButton];
     _likeButton = [[self button:@"Like" action:@selector(toggleLike)] retain];
     _doneButton = [[self button:@"Done" action:@selector(done)] retain];
-    _waveButton = [[UIButton buttonWithType:UIButtonTypeRoundedRect] retain];
-    [_waveButton setTitle:@"My Wave" forState:UIControlStateNormal];
-    [_waveButton addTarget:self action:@selector(startWave) forControlEvents:UIControlEventTouchUpInside];
-    [self.view addSubview:_waveButton];
+
 }
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
@@ -104,8 +98,7 @@ static NSString *LMLandscapeTime(double seconds) {
     CGFloat x = cover + 2 * gap, right = MAX(0, width - x - gap);
     LMPlayerLayout layout = LMPlayerLayoutMakeLandscape(width, height);
     _artwork.frame = LMLandscapeRect(layout.cover);
-    _waveButton.frame = LMLandscapeRect(layout.wave);
-    _doneButton.frame = CGRectMake(width - 76, 0, 68, 44);
+    _doneButton.frame = LMLandscapeRect(layout.done);
     CGFloat top = MIN(MAX(48, (height - 256) / 2), MAX(0, height - 256));
     _titleLabel.frame = LMLandscapeRect(layout.title);
     _artistLabel.frame = LMLandscapeRect(layout.artist);
@@ -115,8 +108,7 @@ static NSString *LMLandscapeTime(double seconds) {
     _previousButton.frame = CGRectMake(center - step - 22, top + 168, 44, 44);
     _playButton.frame = CGRectMake(center - 22, top + 168, 44, 44);
     _nextButton.frame = CGRectMake(center + step - 22, top + 168, 44, 44);
-    _shuffleButton.frame = CGRectMake(x, top + 212, right / 2, 44);
-    _likeButton.frame = CGRectMake(x + right / 2, top + 212, right / 2, 44);
+    _likeButton.frame = LMLandscapeRect(layout.like);
 }
 - (BOOL)shouldAutorotate { return YES; }
 - (NSUInteger)supportedInterfaceOrientations { return UIInterfaceOrientationMaskAllButUpsideDown; }
@@ -210,7 +202,6 @@ static NSString *LMLandscapeTime(double seconds) {
     [self loadTrack];
     [self updatePosition:CMTimeGetSeconds(_player.currentTime)];
 }
-- (void)startWave { [_controls startWaveFromTrack:_track]; }
 - (void)loadTrack {
     ++_generation;
     [self updateLikeState];
@@ -285,15 +276,12 @@ static NSString *LMLandscapeTime(double seconds) {
     [_playButton setImage:[LMVisualAssets image:[asset stringByAppendingString:@"_pressed"]] forState:UIControlStateHighlighted];
     [_playButton setTitle:image ? nil : (playing ? @"Pause" : @"Play") forState:UIControlStateNormal];
     _playButton.accessibilityLabel = playing ? @"Pause" : @"Play";
-    BOOL shuffled = [_controls isShuffleEnabled];
-    _shuffleButton.selected = shuffled;
-    _shuffleButton.accessibilityValue = shuffled ? @"On" : @"Off";
 }
 - (void)updateLikeState {
     BOOL liked = [_controls isCurrentTrackLiked];
     _likeButton.enabled = [_controls canToggleLike];
     [_likeButton setTitle:liked ? @"Liked" : @"Like" forState:UIControlStateNormal];
-    [_likeButton setTitleColor:liked ? [UIColor colorWithRed:0.05 green:0.36 blue:0.72 alpha:1] : [UIColor grayColor] forState:UIControlStateNormal];
+    [_likeButton setTitleColor:[UIColor colorWithRed:0.05 green:0.36 blue:0.72 alpha:1] forState:UIControlStateNormal];
     _likeButton.accessibilityLabel = liked ? @"Unlike track" : @"Like track";
     _likeButton.accessibilityValue = liked ? @"On" : @"Off";
 }
@@ -311,7 +299,6 @@ static NSString *LMLandscapeTime(double seconds) {
 - (void)previous { if (!_closing) [_controls landscapePlayerPrevious:self]; }
 - (void)togglePlay { if (!_closing) [_controls landscapePlayerTogglePlay:self]; [self updatePosition:CMTimeGetSeconds(_player.currentTime)]; }
 - (void)next { if (!_closing) [_controls landscapePlayerNext:self]; }
-- (void)toggleShuffle { if (!_closing) [_controls landscapePlayerToggleShuffle:self]; [self updatePosition:CMTimeGetSeconds(_player.currentTime)]; }
 - (void)toggleLike {
     if (!_closing && [_controls canToggleLike]) [_controls landscapePlayerToggleLike:self];
     [self updateLikeState];
@@ -348,14 +335,14 @@ static NSString *LMLandscapeTime(double seconds) {
 }
 - (void)dealloc {
     [_artworkLoader cancel]; [_artworkLoader release];
-    [_displayedArtworkURI release]; [_displayedArtworkTrackID release]; [_waveButton release];
+    [_displayedArtworkURI release]; [_displayedArtworkTrackID release];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [_orientationTimer invalidate]; [_orientationTimer release];
     if (_ownsOrientationNotifications) [[UIDevice currentDevice] endGeneratingDeviceOrientationNotifications];
     [self removeTimeObserver];
     [_player release]; [_track release]; [_artistTrack release]; [_artwork release];
     [_titleLabel release]; [_artistLabel release]; [_timeLabel release]; [_position release];
-    [_previousButton release]; [_playButton release]; [_nextButton release]; [_shuffleButton release]; [_likeButton release]; [_doneButton release];
+    [_previousButton release]; [_playButton release]; [_nextButton release]; [_likeButton release]; [_doneButton release];
     [super dealloc];
 }
 @end

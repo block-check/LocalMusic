@@ -32,11 +32,18 @@
   the playback clock across the foreground grace interval first.
 - Player My Wave uses a fixed `track:<seed>` station; continuation queue IDs
   do not replace the seed. Persist the optional seed in the playback session.
+  My Wave appears only in portrait Player. Landscape has no My Wave or Shuffle;
+  Done and Like/Liked are plain blue text in the same right-side vertical column.
 - Artwork flips only on a real track change after replacement loading:
   Previous goes right, other changes left; activation of the same track does
   not animate. Preserve already decoded artwork on repeated updates.
 - Build previews consume shared LMPlayerLayout geometry and remain visibly
   labeled approximate/not UIKit. Never represent them as device screenshots.
+  `build/previews/` contains only version directories; each contains only PNGs.
+  Keep technical manifests outside this directory and preserve earlier versions.
+- Fresh Liked Tracks results are separate from the restored playback queue.
+  Refresh server refs on cold startup and explicit Liked entry, construct a
+  fresh queue on selection, and do not interrupt current audio on list refresh.
 - New selections must supersede stalled preparation. My Wave appends history.
 - Local Music is optional behind `--local-library`, excluded by default.
 - Media redirects are explicit: only streaming307/308, at most three hops,

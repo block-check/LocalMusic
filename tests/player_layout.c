@@ -33,7 +33,9 @@ int main(void) {
     assert(landscape.cover.x == 16 && landscape.cover.width == landscape.cover.height);
     assert(landscape.cover.y >= 0 && landscape.cover.y + landscape.cover.height <= 320);
     assert(landscape.progress.x == landscape.title.x && end(landscape.progress) <= 480);
-    assert(landscape.wave.x == landscape.title.x && landscape.wave.width == 100);
+    assert(landscape.wave.width == 0 && landscape.wave.height == 0);
     assert(landscape.time.y >= landscape.progress.y);
+    assert(landscape.like.x == landscape.done.x && landscape.like.width == landscape.done.width);
+    assert(landscape.like.y >= landscape.done.y + landscape.done.height);
     puts("player layout assertions passed"); return 0;
 }

@@ -46,6 +46,15 @@ static NSString *LMQueueTrackID(id track) {
         [NSNumber numberWithInteger:_repeatMode], @"repeat",
         [[_order copy] autorelease], @"order", nil];
 }
+- (id)copyWithZone:(NSZone *)zone {
+    /* A trusted in-memory traversal copy has no serialized-session size cap.
+     * Preserve the exact shuffle permutation; never regenerate it to peek. */
+    LMPlaybackQueue *copy=[[[self class] allocWithZone:zone] init];
+    copy->_count=_count;copy->_currentIndex=_currentIndex;
+    copy->_order=[_order mutableCopy];copy->_position=_position;
+    copy->_shuffled=_shuffled;copy->_repeatMode=_repeatMode;
+    return copy;
+}
 - (id)initWithTracks:(NSArray *)tracks sessionState:(NSDictionary *)state {
     if (![tracks isKindOfClass:[NSArray class]] || ![tracks count] || [tracks count] > 1000 || ![state isKindOfClass:[NSDictionary class]]) { [self release]; return nil; }
     for (NSString *key in [NSArray arrayWithObjects:@"version", @"index", @"position", @"shuffle", @"repeat", nil]) {

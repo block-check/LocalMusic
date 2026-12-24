@@ -81,6 +81,7 @@ python3 tools/verify_build.py build/LocalMusic.ipa
 Output: `build/LocalMusic.ipa`, ARMv7, minimum iOS 6.0, ad-hoc signed.
 Builds also generate [Player layout previews](docs/UI_PREVIEWS.md) in
 `build/previews/` for review without installing the app.
+PNG generation requires ImageMagick `convert`.
 Override `SDKROOT`, `CLANG`, `LD64` and `LDID` if using your own tools.
 The optional local-library variant is built separately:
 

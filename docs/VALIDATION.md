@@ -408,3 +408,31 @@ rectangles come from the same shipped C layout, while fonts/control decoration
 and sample content are rendered offline. It is not UIKit or an emulator.
 Physical audio continuity, lock/unlock timing and flip animation smoothness
 remain unverified on iPhone3GS.
+
+## Release 0.2.13
+
+IPA: `build/releases/LocalMusic-0.2.13.ipa`, 817102 bytes. SHA256:
+`c5222b7b665f2802c6aa17ca3511286eed66353eb134fc13af2de0336c2a5da6`.
+Version/build0.2.13/15. ARMv7/iOS6 and SHA1/SHA256 CodeDirectory217 pages
+verified. App/resource hashes and final PNG input/artifact hashes match.
+
+Final targeted suites: Python86, Liked433, Queue6549, Session126. Liked fixtures
+exercise old-session save/load followed by fresh membership, unlike/re-like
+projections, unknown membership, bounded traversal, Previous restart, shuffle
+wrap/peek consistency and a2000-track queue. Trusted in-memory NSCopying has no
+serialized-session1000-track cap. Fresh authoritative reads reconcile visible
+pages and prefetch without replacing the active audio item.
+
+SDK6.1 syntax with `-Werror` passed. Final static analysis was clean:
+online98.85s, liked helper3.21s, queue7.06s; landscape23.13s. Portrait recovery,
+radio API/session and transport retain the tested0.2.12 baseline: Content244,
+Catalog88, Proxy239, actual read-only radio5+5, proxy Range and direct MP3 sample.
+No live account writes were performed to test unlike. Actual force-quit and
+unlike on a physical phone remain unverified.
+
+`build/previews/` contains only version directories; each contains only PNGs.
+The0.2.13 PNG-only ZIP is351333 bytes and contains four images. Technical
+manifests live in `build/preview-manifests/`. Both orientations were reviewed;
+landscape has no Wave/Shuffle and plain-blue Done/Liked share the right column.
+These are approximate shared-geometry previews, not UIKit screenshots. Actual
+audio continuity, lock/unlock timing and flip smoothness still need3GS feedback.

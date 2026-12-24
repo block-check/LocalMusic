@@ -8,14 +8,11 @@
 - (void)landscapePlayerPrevious:(LMLandscapePlayerController *)controller;
 - (void)landscapePlayerTogglePlay:(LMLandscapePlayerController *)controller;
 - (void)landscapePlayerNext:(LMLandscapePlayerController *)controller;
-- (void)landscapePlayerToggleShuffle:(LMLandscapePlayerController *)controller;
 - (void)landscapePlayerToggleLike:(LMLandscapePlayerController *)controller;
-- (BOOL)isShuffleEnabled;
 - (BOOL)isCurrentTrackLiked;
 - (BOOL)canToggleLike;
 - (void)refreshLikeState;
 - (void)showArtistsForTrack:(NSDictionary *)track;
-- (void)startWaveFromTrack:(NSDictionary *)track;
 /* Called once after dismissal; manual=YES means Done, NO means portrait/end. */
 - (void)landscapePlayerDidClose:(LMLandscapePlayerController *)controller manually:(BOOL)manual;
 @end
@@ -31,10 +28,9 @@
     LMArtworkLoader *_artworkLoader;
     NSString *_displayedArtworkURI, *_displayedArtworkTrackID;
     BOOL _artworkFlipRight;
-    UIButton *_waveButton;
     UILabel *_titleLabel, *_artistLabel, *_timeLabel;
     UISlider *_position;
-    UIButton *_previousButton, *_playButton, *_nextButton, *_shuffleButton, *_likeButton, *_doneButton;
+    UIButton *_previousButton, *_playButton, *_nextButton, *_likeButton, *_doneButton;
     id _timeObserver;
     NSUInteger _generation;
     BOOL _visible, _seeking, _closing, _savedStatusBarHidden, _ownsOrientationNotifications;

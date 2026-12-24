@@ -23,6 +23,7 @@ SUITES = {
     'catalog': ('Catalog', ['App/LMAPIClient.m', 'App/LMSearchJSON.m', 'App/LMSearchResults.m', 'App/LMDiagnosticReport.m', 'App/LMCatalogClient.m', 'App/LMTransportRules.c',
                              'tests/host/CatalogContractTests.m']),
     'session': ('Session', ['App/LMPlaybackSession.m', 'App/LMPlaybackQueue.m', 'tests/host/SessionContractTests.m']),
+    'liked': ('Liked', ['App/LMLikedTracks.m', 'App/LMPlaybackQueue.m', 'App/LMPlaybackSession.m', 'tests/host/LikedTracksContractTests.m']),
     'queue': ('Queue', ['App/LMPlaybackQueue.m', 'tests/host/QueueContractTests.m']),
     'audio': ('Audio', ['App/LMAudioCoordinator.m', 'tests/host/AudioCoordinatorTests.m']),
     'library': ('Library', ['App/LMLibraryIndex.m', 'tests/host/LibraryContractTests.m']),

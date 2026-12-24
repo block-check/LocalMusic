@@ -8,7 +8,7 @@ typedef NS_ENUM(NSInteger, LMRepeatMode) {
 
 /* Values returned are always indices into the original tracks array. Shuffle
  * changes traversal order, preserving the currently selected original index. */
-@interface LMPlaybackQueue : NSObject {
+@interface LMPlaybackQueue : NSObject <NSCopying> {
     NSUInteger _count;
     NSInteger _currentIndex;
     NSMutableArray *_order;

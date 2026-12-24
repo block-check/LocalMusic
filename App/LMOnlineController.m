@@ -16,6 +16,7 @@
 #import "LMPlaybackSession.h"
 #import "LMDiskCache.h"
 #import "LMTrackPrefetcher.h"
+#import "LMLikedTracks.h"
 #include <math.h>
 #import <MediaPlayer/MediaPlayer.h>
 #import <dispatch/dispatch.h>
@@ -220,7 +221,7 @@ static NSString *LMAccountCaptionText(id value) {
         if (generation != _playGeneration || schedule != _prefetchScheduleSerial || _streamRequest || _player.rate <= 0 ||
             _player.currentItem.status != AVPlayerItemStatusReadyToPlay ||
             ![[NSUserDefaults standardUserDefaults] boolForKey:@"LMPrefetchNext"]) return;
-        NSInteger next = [_playbackQueue peekNextIndexAutomatically:YES];
+        NSInteger next = [LMLikedTracks peekNextIndexInQueue:_playbackQueue tracks:_queue allowedIDs:[self likedQueueMembership] automatically:YES];
         if (next >= 0 && next != _queueIndex && (NSUInteger)next < _queue.count)
             [[LMTrackPrefetcher sharedPrefetcher] prefetchTrack:[_queue objectAtIndex:(NSUInteger)next]];
         else [self cancelPendingPrefetch];
@@ -288,7 +289,7 @@ static NSString *LMAccountCaptionText(id value) {
     _scope.enabled = [[searchText stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] length] > 0;
     [self setSearchTypesVisible:_scope.enabled];
 }
-- (void)clearLikedPages { [_likedIDs release]; _likedIDs = nil; _likedCursor = 0; _loadingLikedPage = NO; _moreLikedButton.hidden = YES; }
+- (void)clearLikedPages { ++_likedPageSerial; [_likedIDs release]; _likedIDs = nil; _likedCursor = 0; _loadingLikedPage = NO; _moreLikedButton.hidden = YES; _moreLikedButton.enabled = YES; }
 - (void)dismissKeyboard { [self.view endEditing:YES]; }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
     if (gestureRecognizer == _menuDismissTap) return ![touch.view isDescendantOfView:_activeMenu];
@@ -411,6 +412,7 @@ static NSString *LMAccountCaptionText(id value) {
 }
 - (void)loadAccountAndLikes:(BOOL)loadLikes {
     [self setSearchTypesVisible:NO];
+    if (loadLikes) { [self clearLikedPages]; [self showTracks:nil]; }
     NSUInteger generation = ++_generation;
     _message.text = @"Checking account…";
     [[LMAPIClient sharedClient] accountStatusWithCompletion:^(id result, NSError *error) {
@@ -438,37 +440,28 @@ static NSString *LMAccountCaptionText(id value) {
         if (likesVersion != _likeMutationGeneration) { [self requestLikes:generation]; return; }
         id library = [result isKindOfClass:[NSDictionary class]] ? [result objectForKey:@"library"] : nil;
         id refs = [library isKindOfClass:[NSDictionary class]] ? [library objectForKey:@"tracks"] : nil;
-        NSMutableArray *ids = [NSMutableArray array];
-        if ([refs isKindOfClass:[NSArray class]]) {
-            for (id ref in refs) {
-                if ([ref isKindOfClass:[NSDictionary class]]) {
-                    NSString *trackID = LMText([ref objectForKey:@"id"]);
-                    if ([trackID length]) [ids addObject:trackID];
-                }
-            }
-        }
-        [_likedTrackIDs release]; _likedTrackIDs = [[NSMutableSet alloc] initWithArray:ids];
-        [[NSNotificationCenter defaultCenter] postNotificationName:@"LMLikeStateChanged" object:self];
-        [self clearLikedPages]; _likedIDs = [ids copy];
-        [self showTracks:nil];
-        [self moreLiked];
+        NSArray *ids = [LMLikedTracks trackIDsFromReferences:refs];
+        if (!ids) { [self error:nil]; return; }
+        [self applyLikedIDs:ids reloadList:YES];
     }];
 }
 - (void)liked { [self clearLikedPages]; [self loadAccountAndLikes:YES]; }
 - (void)moreLiked {
     if (_loadingLikedPage || _likedCursor >= [_likedIDs count]) return;
     NSUInteger generation = _generation;
+    NSUInteger ticket = ++_likedPageSerial, revision = _likeMutationGeneration;
     NSUInteger count = MIN((NSUInteger)100, [_likedIDs count] - _likedCursor);
     NSArray *ids = [_likedIDs subarrayWithRange:NSMakeRange(_likedCursor, count)];
     _loadingLikedPage = YES; _moreLikedButton.enabled = NO;
     _message.text = @"Loading more tracks…";
     [[LMAPIClient sharedClient] tracksForIDs:ids completion:^(id tracks, NSError *error) {
-        if (generation != _generation) return;
+        if (generation != _generation || ticket != _likedPageSerial) return;
         _loadingLikedPage = NO; _moreLikedButton.enabled = YES;
+        if (revision != _likeMutationGeneration) { [self moreLiked]; return; }
         if (error) { [self error:error]; _moreLikedButton.hidden = NO; return; }
         _likedCursor += count;
         NSArray *combined = [tracks isKindOfClass:[NSArray class]] ? [_results arrayByAddingObjectsFromArray:tracks] : _results;
-        [self showTracks:combined];
+        [self showTracks:[LMLikedTracks tracks:combined matchingIDs:_likedIDs]];
         _moreLikedButton.hidden = _likedCursor >= [_likedIDs count];
         _message.text = [NSString stringWithFormat:@"Loaded: %lu of %lu", (unsigned long)_likedCursor, (unsigned long)[_likedIDs count]];
     }];
@@ -761,7 +754,9 @@ static NSString *LMAccountCaptionText(id value) {
     [settings setBool:queue.shuffled forKey:@"shuffle"];
     [settings setInteger:queue.repeatMode forKey:@"repeatMode"];
     [self queueOptionsChanged:nil];
-    [self showTracks:tracks]; _showingWaveResults = _waveMode; [self showQueueStatus];
+    /* Playback history is restored only in Player. Startup Liked Tracks must
+     * wait for fresh server membership, never expose this snapshot as likes. */
+    [self showQueueStatus];
 }
 - (void)savePlaybackSession {
     if (!_currentTrack || !_playbackQueue || _queueIndex < 0 || (NSUInteger)_queueIndex >= [_queue count] ||
@@ -802,7 +797,8 @@ static NSString *LMAccountCaptionText(id value) {
     [self.navigationController pushViewController:controller animated:YES];
 }
 - (BOOL)isCurrentTrackLiked {
-    return [_likedTrackIDs containsObject:LMText([_currentTrack objectForKey:@"id"])];
+    NSString *identifier = [LMPlaybackQueue canonicalTrackID:_currentTrack];
+    return identifier && [_likedTrackIDs containsObject:identifier];
 }
 - (BOOL)canToggleLike { return _currentTrack && !_likeRequest && !_loadingLikeState; }
 - (void)notifyLikeState { [[NSNotificationCenter defaultCenter] postNotificationName:@"LMLikeStateChanged" object:self]; }
@@ -810,6 +806,18 @@ static NSString *LMAccountCaptionText(id value) {
     NSString *message = error ? [error localizedDescription] : @"Could not load your likes. Try again.";
     UIAlertView *alert = [[[UIAlertView alloc] initWithTitle:@"Like Status" message:message delegate:nil cancelButtonTitle:@"OK" otherButtonTitles:nil] autorelease];
     [alert show];
+}
+- (void)applyLikedIDs:(NSArray *)ids reloadList:(BOOL)reloadList {
+    [_likedTrackIDs release]; _likedTrackIDs = [[NSMutableSet alloc] initWithArray:ids];
+    [self notifyLikeState];
+    if (reloadList) {
+        [self clearLikedPages]; _likedIDs = [ids copy];
+        [self showTracks:nil];
+        if (_likedIDs.count) [self moreLiked];
+        else _message.text = @"No liked tracks yet.";
+    }
+    /* A fresh read may remove the prefetch target even without a local write. */
+    [self cancelPendingPrefetch]; [self prefetchNextTrack];
 }
 - (void)fetchLikeStateForUserID:(NSString *)uid account:(NSUInteger)account revision:(NSUInteger)revision {
     [[LMAPIClient sharedClient] likedTracksForUserID:uid completion:^(id result, NSError *error) {
@@ -820,13 +828,9 @@ static NSString *LMAccountCaptionText(id value) {
         id library = [result isKindOfClass:[NSDictionary class]] ? [result objectForKey:@"library"] : nil;
         id refs = [library isKindOfClass:[NSDictionary class]] ? [library objectForKey:@"tracks"] : nil;
         if (![refs isKindOfClass:[NSArray class]]) { [self notifyLikeState]; [self likeError:nil]; return; }
-        NSMutableSet *ids = [NSMutableSet set];
-        for (id ref in refs) if ([ref isKindOfClass:[NSDictionary class]]) {
-            NSString *trackID = LMText([ref objectForKey:@"id"]);
-            if ([trackID length]) [ids addObject:trackID];
-        }
-        [_likedTrackIDs release]; _likedTrackIDs = [ids mutableCopy];
-        [self notifyLikeState];
+        NSArray *ordered = [LMLikedTracks trackIDsFromReferences:refs];
+        if (!ordered) { [self notifyLikeState]; [self likeError:nil]; return; }
+        [self applyLikedIDs:ordered reloadList:_likedIDs != nil];
     }];
 }
 - (void)refreshLikeState {
@@ -846,18 +850,40 @@ static NSString *LMAccountCaptionText(id value) {
 - (void)toggleLike {
     if (![self canToggleLike]) return;
     if (!_likedTrackIDs || ![_userID length]) { [self refreshLikeState]; return; }
-    NSString *trackID = LMText([_currentTrack objectForKey:@"id"]);
+    NSString *trackID = [LMPlaybackQueue canonicalTrackID:_currentTrack];
     if (![trackID length]) return;
     BOOL liked = ![_likedTrackIDs containsObject:trackID];
     NSUInteger account = _accountGeneration; ++_likeMutationGeneration;
     _likeRequest = [[[LMAPIClient sharedClient] setTrackID:trackID liked:liked forUserID:_userID completion:^(id result, NSError *error) {
         if (account != _accountGeneration) return;
         [_likeRequest release]; _likeRequest = nil;
+        ++_likeMutationGeneration; /* Invalidate reads begun during the write. */
         if (error || ![result isKindOfClass:[NSNumber class]] || ![result boolValue]) {
             [_likedTrackIDs release]; _likedTrackIDs = nil;
+            [self cancelPendingPrefetch];
+            if (_likedIDs) {
+                ++_likedPageSerial; _loadingLikedPage = NO;
+                _moreLikedButton.enabled = YES; _moreLikedButton.hidden = YES;
+                [self showTracks:nil];
+            }
             [self notifyLikeState]; [self likeError:error]; [self refreshLikeState]; return;
         }
         if (liked) [_likedTrackIDs addObject:trackID]; else [_likedTrackIDs removeObject:trackID];
+        if (!liked && _likedIDs) {
+            NSUInteger removed = [_likedIDs indexOfObject:trackID];
+            NSMutableArray *remaining = [[_likedIDs mutableCopy] autorelease];
+            [remaining removeObject:trackID];
+            [_likedIDs release]; _likedIDs = [remaining copy];
+            if (removed != NSNotFound && removed < _likedCursor) --_likedCursor;
+            ++_likedPageSerial; BOOL restartPage = _loadingLikedPage;
+            _loadingLikedPage = NO; _moreLikedButton.enabled = YES;
+            [self showTracks:[LMLikedTracks tracks:_results matchingIDs:_likedIDs]];
+            _moreLikedButton.hidden = _likedCursor >= _likedIDs.count;
+            if (!_likedIDs.count) _message.text = @"No liked tracks yet.";
+            else if (restartPage) [self moreLiked];
+        }
+        if (liked && _likedIDs) [self requestLikes:_generation];
+        [self cancelPendingPrefetch]; [self prefetchNextTrack];
         [self notifyLikeState];
     }] retain];
     [self notifyLikeState];
@@ -945,7 +971,7 @@ static NSString *LMAccountCaptionText(id value) {
     BOOL selectedIsPlaying = (_player.currentItem || _resumePending) && _queueIndex >= 0 && (NSUInteger)_queueIndex < [_queue count] &&
         [playingID length] && [playingID isEqualToString:LMText([[_queue objectAtIndex:_queueIndex] objectForKey:@"id"])];
     NSTimeInterval elapsed = selectedIsPlaying ? (_resumePending ? _resumePosition : CMTimeGetSeconds(_player.currentTime)) : 0;
-    NSInteger index = [_playbackQueue previousIndexForElapsedTime:elapsed];
+    NSInteger index = [LMLikedTracks previousIndexInQueue:_playbackQueue tracks:_queue allowedIDs:[self likedQueueMembership] elapsed:elapsed];
     if (index < 0 || (NSUInteger)index >= [_queue count]) return;
     if (_player.currentItem && [playingID length] &&
         [playingID isEqualToString:LMText([[_queue objectAtIndex:index] objectForKey:@"id"])]) {
@@ -956,10 +982,11 @@ static NSString *LMAccountCaptionText(id value) {
         [_player seekToTime:kCMTimeZero toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
     } else { if (_resumePending && index == _queueIndex) _resumePosition = 0; [self playIndex:index flipRight:YES]; }
 }
-- (void)next { [self dismissKeyboard]; NSInteger index = [_playbackQueue nextIndexAutomatically:NO]; if (_playbackQueue && index >= 0) [self playIndex:index]; else if (_waveMode) [self extendWave]; }
+- (NSSet *)likedQueueMembership { return [LMLikedTracks queueMembershipForOrigin:_queueOrigin knownIDs:_likedTrackIDs]; }
+- (void)next { [self dismissKeyboard]; NSInteger index = [LMLikedTracks nextIndexInQueue:_playbackQueue tracks:_queue allowedIDs:[self likedQueueMembership] automatically:NO]; if (_playbackQueue && index >= 0) [self playIndex:index]; else if (_waveMode) [self extendWave]; }
 - (void)ended:(NSNotification *)notification {
     if (notification.object != _player.currentItem) return;
-    NSInteger index = _playbackQueue ? [_playbackQueue nextIndexAutomatically:YES] : -1;
+    NSInteger index = _playbackQueue ? [LMLikedTracks nextIndexInQueue:_playbackQueue tracks:_queue allowedIDs:[self likedQueueMembership] automatically:YES] : -1;
     if (index >= 0) [self playIndex:index];
     else if (_waveMode) [self extendWave];
     else { LMPlaybackRecoveryPause(&_recovery); _playButton.title = @"Play"; }

@@ -19,7 +19,7 @@ import tempfile
 from import_legacy_assets import decode_preview, png_dimensions, png_chunks, chunk, SIGNATURE
 
 ROOT = Path(__file__).resolve().parents[1]
-FIELDS = ('cover', 'title', 'artist', 'progress', 'repeat', 'time', 'wave', 'status')
+FIELDS = ('cover', 'title', 'artist', 'progress', 'repeat', 'time', 'wave', 'status', 'like', 'done')
 CASES = ((320, 372, False), (320, 392, False), (480, 320, True))
 
 
@@ -154,7 +154,7 @@ def svg_landscape(layout, version):
            '<g font-family="Nimbus Sans, sans-serif">',rect([0,0,width,height+footer],'#fff'),
            rect(layout['cover'],'#e8ebee','#cbd1d7',2),text(layout['cover'],'ARTWORK',20,'#929ba6','bold'),
            text(layout['title'],'Current track',18,'#222','bold'),text(layout['artist'],'Artist',14,'#0066cc'),
-           button(layout['wave'],'My Wave'),button([width-76,0,68,44],'Done')]
+           text(layout['done'],'Done',15,'#0d5cb8','bold')]
     x,y,w,h=layout['progress']
     parts += [rect([x+2,y+h/2-2,w-4,4],'#c4cbd3',None,2),
               rect([x+2,y+h/2-2,(w-4)*.37,4],'#4483cf',None,2),
@@ -167,7 +167,7 @@ def svg_landscape(layout, version):
     parts += [icon([center-step-22,top+168,44,44],'player_prev'),
               icon([center-22,top+168,44,44],'player_play'),
               icon([center+step-22,top+168,44,44],'player_next'),
-              button([x,top+218,76,36],'Shuffle'),button([x+w-76,top+218,76,36],'Like'),
+              text(layout['like'],'Liked',15,'#0d5cb8','bold'),
               rect([0,height,width,footer],'#fff4d8'),
               text([0,height+4,width,18],'LAYOUT PREVIEW — NOT UIKIT',11,'#664900','bold'),
               text([0,height+22,width,16],'LocalMusic %s · view %d×%d points' % (version,width,height),10,'#665b44'),
@@ -175,49 +175,38 @@ def svg_landscape(layout, version):
     return ''.join(parts)
 
 
-def generate(output, png='auto'):
+def generate(output, png='required'):
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
+    convert = shutil.which('convert')
+    if not convert:
+        raise RuntimeError('PNG previews require ImageMagick convert.')
     inputs = {str(path.relative_to(ROOT)): sha256(path) for path in
               (ROOT/'App/LMPlayerLayout.h', ROOT/'App/LMPlayerLayout.c', Path(__file__).resolve(),
                ROOT/'App/Info.plist', ROOT/'App/Assets/player_repeat_off.png',ROOT/'tools/import_legacy_assets.py',
                ROOT/'App/Assets/player_prev.png',ROOT/'App/Assets/player_play.png',ROOT/'App/Assets/player_next.png',
                ROOT/'App/LMNowPlayingController.m',ROOT/'App/LMLandscapePlayerController.m')}
     version = plistlib.loads((ROOT/'App/Info.plist').read_bytes())['CFBundleShortVersionString']
-    layouts = geometry()
     entries = []
-    convert = shutil.which('convert') if png != 'off' else None
-    if png == 'required' and not convert:
-        raise RuntimeError('PNG previews require ImageMagick convert; SVG needs no image package.')
-    for index, layout in enumerate(layouts):
-        variants = [('landscape-3gs' if layout['landscape'] else 'portrait-3gs' if index == 0 else 'portrait-view392',0)]
-        if index == 0:
-            variants.append(('portrait-3gs-controls', max(0,layout['contentHeight']-layout['height'])))
-        for name, scroll in variants:
-            svg = output/(name+'.svg')
-            svg.write_text(svg_landscape(layout,version) if layout['landscape'] else svg_preview(layout,version,scroll),encoding='utf-8')
-            artifacts = [svg.name]
-            png_path=output/(name+'.png')
-            if png_path.exists():
-                png_path.unlink()
-            if convert:
-                result = subprocess.run([convert,'-background','white',str(svg),'-strip',str(png_path)],
+    with tempfile.TemporaryDirectory(prefix='localmusic-preview-render-') as name:
+        scratch = Path(name)
+        for index, layout in enumerate(geometry()):
+            variants = [('landscape-3gs' if layout['landscape'] else 'portrait-3gs' if index == 0 else 'portrait-view392',0)]
+            if index == 0:
+                variants.append(('portrait-3gs-controls',max(0,layout['contentHeight']-layout['height'])))
+            for title, scroll in variants:
+                source = scratch/(title+'.svg')
+                source.write_text(svg_landscape(layout,version) if layout['landscape'] else svg_preview(layout,version,scroll),encoding='utf-8')
+                target = output/(title+'.png')
+                result = subprocess.run([convert,'-background','white',str(source),'-strip',str(target)],
                                         capture_output=True,text=True,timeout=45)
-                if result.returncode == 0:
-                    # Strip renderer timestamps/text while preserving pixel and
-                    # color chunks. Identical inputs produce stable artifacts.
-                    chunks=png_chunks(png_path.read_bytes())
-                    png_path.write_bytes(SIGNATURE+b''.join(chunk(kind,value) for kind,value in chunks
-                        if kind not in (b'tIME',b'tEXt',b'zTXt',b'iTXt')))
-                    artifacts.append(name+'.png')
-                else:
-                    if png_path.exists():
-                        png_path.unlink()
-                    if png == 'required':
-                        raise RuntimeError('ImageMagick could not render the offline SVG preview.')
-            entries.append(dict(name=name,view_bounds=[layout['width'],layout['height']],
-                                scroll=scroll,frames={key:layout[key] for key in FIELDS},
-                                artifacts=artifacts))
+                if result.returncode:
+                    raise RuntimeError('ImageMagick could not render the offline PNG preview.')
+                chunks = png_chunks(target.read_bytes())
+                target.write_bytes(SIGNATURE+b''.join(chunk(kind,value) for kind,value in chunks
+                    if kind not in (b'tIME',b'tEXt',b'zTXt',b'iTXt')))
+                entries.append(dict(name=title,view_bounds=[layout['width'],layout['height']],
+                    scroll=scroll,frames={key:layout[key] for key in FIELDS},artifacts=[target.name]))
     if any(sha256(ROOT/path) != value for path,value in inputs.items()):
         raise RuntimeError('Preview inputs changed during rendering; regenerate after source freeze.')
     notice = ('Approximate layout previews, not UIKit screenshots. Player rectangles come from '
@@ -226,31 +215,29 @@ def generate(output, png='auto'):
     manifest = dict(kind='OFFLINE_LAYOUT_PREVIEW_NOT_UIKIT',version=version,notice=notice,
                     input_sha256=inputs,png_scale=2,cases=entries)
     manifest['artifact_sha256'] = {name:sha256(output/name) for entry in entries for name in entry['artifacts']}
-    (output/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
-    cards = ''.join('<figure><figcaption>%s</figcaption><a href="%s.svg"><img src="%s" width="%d"></a></figure>' %
-                    (html.escape(entry['name']),entry['name'],entry['name']+('.png' if entry['name']+'.png' in entry['artifacts'] else '.svg'),entry['view_bounds'][0])
-                    for entry in entries)
-    (output/'index.html').write_text('<!doctype html><meta charset="utf-8"><title>LocalMusic layout previews</title>'
-        '<style>body{font:15px sans-serif;background:#e6e8ec;margin:24px}main{display:flex;flex-wrap:wrap;gap:24px}'
-        'figure{margin:0}figcaption{font-weight:bold;margin:8px 0}img{border:1px solid #999}p{max-width:900px}</style>'
-        '<h1>LocalMusic layout previews</h1><p>'+html.escape(notice)+'</p><main>'+cards+'</main>')
-    print('Generated %d offline Player previews in %s (not UIKit screenshots).' % (len(entries),output))
+    for legacy in output.iterdir():
+        if legacy.is_file() and (legacy.suffix in ('.svg','.html') or legacy.name=='manifest.json'):
+            legacy.unlink()
+    print('Generated %d offline Player PNG previews in %s (not UIKit screenshots).' % (len(entries),output))
     return manifest
 
 
-def generate_versioned(output, png='auto'):
+def generate_versioned(output, png='required'):
     version = plistlib.loads((ROOT/'App/Info.plist').read_bytes())['CFBundleShortVersionString']
     if not isinstance(version,str) or not re.fullmatch(r'[0-9]+(?:\.[0-9]+)*',version):
         raise ValueError('Preview version must be a dotted numeric application version.')
     output = Path(output)
     manifest = generate(output/version,png)
+    metadata = output.parent/'preview-manifests'
+    metadata.mkdir(parents=True,exist_ok=True)
+    (metadata/(version+'.json')).write_text(json.dumps(manifest,indent=2)+'\n')
     return manifest
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, default=ROOT/'build/previews')
-    parser.add_argument('--png', choices=('auto','required','off'),default='auto')
+    parser.add_argument('--png', choices=('required',),default='required')
     args = parser.parse_args()
     generate_versioned(args.output,args.png)
 

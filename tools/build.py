@@ -47,6 +47,8 @@ def main():
     parser.add_argument('--local-library', action='store_true', help='include the optional Documents library and offline file saving')
     args = parser.parse_args()
     errors = []
+    if not shutil.which('convert'):
+        errors.append('ImageMagick convert is required for PNG UI previews.')
     resolved = {}
     for name, default in [('CLANG', 'clang'), ('LD64', 'ld'), ('LDID', 'ldid')]:
         try:

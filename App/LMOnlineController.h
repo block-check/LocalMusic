@@ -32,7 +32,7 @@
     BOOL _waveMode, _waveLoading, _showingWaveResults;
     NSUInteger _waveRequestSerial;
     NSArray *_likedIDs;
-    NSUInteger _likedCursor;
+    NSUInteger _likedCursor, _likedPageSerial;
     BOOL _loadingLikedPage;
     UIButton *_moreLikedButton;
     LMPlaybackQueue *_playbackQueue;
