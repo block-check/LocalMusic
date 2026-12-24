@@ -2,7 +2,7 @@
 
 Every normal build runs `tools/render_ui_previews.py` and writes
 `build/previews/VERSION/index.html`, SVG/PNG images and a hash manifest.
-`build/previews/index.html` lists the version galleries, newest first. New
+The root contains only version directories; each has its own gallery. New
 versions leave earlier directories intact; rebuilding the same version refreshes
 only that version's working previews. Open the HTML locally to review portrait,
 scrolled controls and landscape without installing the IPA. Build artifacts

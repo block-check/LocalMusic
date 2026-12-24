@@ -15,7 +15,7 @@ spec.loader.exec_module(renderer)
 
 
 class PreviewHistoryTests(unittest.TestCase):
-    def test_new_version_preserves_old_files_and_sorts_numerically(self):
+    def test_new_version_preserves_old_files_and_root_has_only_versions(self):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name);(root/'App').mkdir();output = root/'previews'
             def render(directory,png):
@@ -29,8 +29,8 @@ class PreviewHistoryTests(unittest.TestCase):
                     renderer.generate_versioned(output)
             self.assertEqual((output/'0.2.9/cover.png').read_bytes(),b'0.2.9')
             self.assertEqual((output/'0.2.12/cover.png').read_bytes(),b'0.2.12')
-            index = (output/'index.html').read_text()
-            self.assertLess(index.index('0.2.12/index.html'),index.index('0.2.9/index.html'))
+            self.assertEqual({p.name for p in output.iterdir()},{'0.2.9','0.2.12'})
+            self.assertTrue(all(p.is_dir() for p in output.iterdir()))
 
     def test_version_cannot_escape_output_directory(self):
         with tempfile.TemporaryDirectory() as name:
