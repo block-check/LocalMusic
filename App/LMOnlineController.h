@@ -38,6 +38,8 @@
     LMPlaybackQueue *_playbackQueue;
     LMAPIRequest *_streamRequest;
     NSString *_queueOrigin;
+    NSString *_waveSeedTrackID;
+    BOOL _artworkFlipRight;
     UIActionSheet *_activeMenu;
     UITapGestureRecognizer *_menuDismissTap;
     LMLandscapePlayerController *_landscapeController;

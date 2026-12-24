@@ -131,3 +131,9 @@ There is no automatic retry hiding them. Content may come from the host cache;
 the short59-character/two-line LRC does not establish complete song lyrics.
 Empty collections skip dependent checks. These are read-only host network tests,
 not verification of AVPlayer decoding or physical iPhone playback.
+
+Version0.2.12 adds two read-only track-radio checks: the fixed `track:<seed>`
+station and its continuation with a separate queue cursor. The production
+transport/CA live run returned5 tracks for each, with all proxy Range and direct
+audio samples passing. No station feedback, preference or account-write calls
+are issued. Legacy radio may repeat tracks; duplicate filtering remains local.

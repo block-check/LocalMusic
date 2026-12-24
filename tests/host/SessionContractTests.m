@@ -30,6 +30,51 @@ static void AppendedWaveSession(NSString *directory) {
     LMPlaybackQueue *restored=[[[LMPlaybackQueue alloc] initWithTracks:[loaded objectForKey:@"tracks"] sessionState:[loaded objectForKey:@"queue"]] autorelease];
     for(int i=0;i<15;i++)CHECK([queue previousIndex]==[restored previousIndex],"restored previous traverses complete appended shuffle history identically");
 }
+static void DurationSession(NSString *directory) {
+    NSArray *values=@[@215678,@604800000,@1000,@0,@(-1),@604800001,@215.5,@215000.0,
+        [NSNumber numberWithBool:YES],[NSNumber numberWithDouble:NAN],[NSNumber numberWithDouble:INFINITY],@"215000",[NSNull null]];
+    NSMutableArray *tracks=[NSMutableArray arrayWithArray:Tracks(values.count)];
+    for(NSUInteger i=0;i<values.count;i++) {
+        NSMutableDictionary *track=[NSMutableDictionary dictionaryWithDictionary:[tracks objectAtIndex:i]];
+        [track setObject:[values objectAtIndex:i] forKey:@"durationMs"];[tracks replaceObjectAtIndex:i withObject:track];
+    }
+    LMPlaybackQueue *queue=[[[LMPlaybackQueue alloc] initWithTracks:tracks startIndex:0] autorelease];
+    CHECK([LMPlaybackSession saveTracks:tracks queue:queue time:42 origin:@"Tracks" wave:NO directory:directory error:NULL],"optional duration metadata does not invalidate queue persistence");
+    NSDictionary *loaded=[LMPlaybackSession loadFromDirectory:directory error:NULL];NSArray *restored=[loaded objectForKey:@"tracks"];
+    CHECK(restored.count==values.count,"all tracks survive malformed optional duration metadata");
+    for(NSUInteger i=0;i<values.count;i++) {
+        id duration=[[restored objectAtIndex:i] objectForKey:@"durationMs"];
+        CHECK(i<3 ? [duration isEqual:[values objectAtIndex:i]] : !duration,"positive bounded integer duration roundtrips; malformed duration is dropped");
+    }
+}
+static void TrackRadioSession(NSString *directory) {
+    NSString *path=[directory stringByAppendingPathComponent:@"playback-session.plist"];
+    NSArray *tracks=Tracks(5);
+    LMPlaybackQueue *queue=[[[LMPlaybackQueue alloc] initWithTracks:tracks startIndex:2] autorelease];
+    CHECK([LMPlaybackSession saveTracks:tracks queue:queue time:17 origin:@"My Wave" wave:YES waveSeedTrackID:@"97332925" directory:directory error:NULL],"track-seeded radio saves the fixed station identity");
+    NSDictionary *loaded=[LMPlaybackSession loadFromDirectory:directory error:NULL];
+    CHECK([[loaded objectForKey:@"waveSeedTrackID"] isEqual:@"97332925"] && [[loaded objectForKey:@"wave"] boolValue],"radio seed survives account-bound snapshot roundtrip");
+    [queue nextIndexAutomatically:NO];
+    CHECK([LMPlaybackSession saveTracks:tracks queue:queue time:29 origin:@"My Wave" wave:YES waveSeedTrackID:@"97332925" directory:directory error:NULL],"radio save after next track retains original seed");
+    loaded=[LMPlaybackSession loadFromDirectory:directory error:NULL];
+    CHECK([[loaded objectForKey:@"waveSeedTrackID"] isEqual:@"97332925"] && [[loaded objectForKey:@"queue"] isEqual:queue.sessionState],"queue cursor and immutable radio seed are independent");
+    NSData *bytes=[NSData dataWithContentsOfFile:path];
+    NSDictionary *raw=[NSPropertyListSerialization propertyListWithData:bytes options:0 format:NULL error:NULL];
+    NSArray *invalid=@[@"",@"0",@"00123",@"-1",@"123:456",@"123&queue=9",@"9223372036854775808",@42,[NSNull null]];
+    for(id seed in invalid) {
+        CHECK(![LMPlaybackSession saveTracks:tracks queue:queue time:1 origin:@"My Wave" wave:YES waveSeedTrackID:seed directory:directory error:NULL],"noncanonical or malformed saved radio seed rejected");
+        CHECK([LMPlaybackSession loadFromDirectory:directory error:NULL]!=nil,"invalid radio seed write preserves previous snapshot");
+        NSMutableDictionary *bad=[NSMutableDictionary dictionaryWithDictionary:raw];[bad setObject:seed forKey:@"waveSeedTrackID"];Write(path,bad);
+        CHECK(![LMPlaybackSession loadFromDirectory:directory error:NULL],"malformed persisted radio seed rejected on load");
+        [bytes writeToFile:path atomically:YES];
+    }
+    CHECK(![LMPlaybackSession saveTracks:tracks queue:queue time:0 origin:@"Tracks" wave:NO waveSeedTrackID:@"123" directory:directory error:NULL],"non-Wave queue cannot save a radio seed");
+    NSMutableDictionary *bad=[NSMutableDictionary dictionaryWithDictionary:raw];[bad setObject:[NSNumber numberWithBool:NO] forKey:@"wave"];Write(path,bad);
+    CHECK(![LMPlaybackSession loadFromDirectory:directory error:NULL],"non-Wave persisted seed rejected rather than changing queue semantics");
+    CHECK([LMPlaybackSession saveTracks:tracks queue:queue time:0 origin:@"My Wave" wave:YES directory:directory error:NULL],"legacy save selector remains compatible");
+    loaded=[LMPlaybackSession loadFromDirectory:directory error:NULL];
+    CHECK(loaded && ![loaded objectForKey:@"waveSeedTrackID"] && [[loaded objectForKey:@"wave"] boolValue],"legacy snapshot without seed remains user My Wave");
+}
 int main(void) {
     NSAutoreleasePool *pool = [NSAutoreleasePool new]; char pattern[]="/tmp/localmusic-session-XXXXXX";char *folder=mkdtemp(pattern);CHECK(folder!=NULL,"temporary test directory created");
     NSString *directory=[NSString stringWithUTF8String:folder],*path=[directory stringByAppendingPathComponent:@"playback-session.plist"];
@@ -85,6 +130,6 @@ int main(void) {
     CHECK([LMPlaybackSession deleteFromDirectory:directory error:NULL],"delete absent snapshot is idempotent");
     NSString *linkdir=[directory stringByAppendingPathComponent:@"linkdir"];symlink([directory fileSystemRepresentation],[linkdir fileSystemRepresentation]);CHECK(![LMPlaybackSession saveTracks:tracks queue:queue time:0 origin:@"x" wave:NO directory:linkdir error:NULL],"symlink destination directory rejected");
     CHECK(![LMPlaybackSession loadFromDirectory:@"relative" error:NULL],"relative directory rejected");
-    AppendedWaveSession(directory);
+    DurationSession(directory);TrackRadioSession(directory);AppendedWaveSession(directory);
     [[NSFileManager defaultManager] removeItemAtPath:directory error:NULL];printf("Playback session contracts: %d checks, %d failures\n",checks,failures);[pool drain];return failures?1:0;
 }

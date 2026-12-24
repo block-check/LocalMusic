@@ -376,3 +376,35 @@ simulate physical iOS suspension, AVPlayer timing or a real Wi-Fi reconnection.
 The cause of the reported device network loss is not established; known artwork
 reset and failed-item recovery gaps are addressed. Actual lock/unlock and
 playback recovery on iPhone still require confirmation.
+
+## Release 0.2.12
+
+IPA: `build/releases/LocalMusic-0.2.12.ipa`, 814092 bytes. SHA256:
+`8fbb8e67f90f708aff7d1db93cc815ba5a2d10f14a503af6c51e513350ccf61c`.
+Version/build0.2.12/14. ARMv7/iOS6 and SHA1/SHA256 CodeDirectory216 pages
+verified. All application/resource and preview input hashes match frozen inputs.
+
+Targeted local regressions passed: Python83 (including the production C layout
+and recovery policies), Content244, Catalog88, Queue6549, Session126 and Proxy239.
+The shared geometry harness checks thousands of bounds for centered progress/time,
+nonoverlapping controls and visible touch areas. Recovery tests include transient
+buffer/stall flags with an advancing clock and bounded delayed recovery. Session
+tests cover the fixed radio seed and optional validated duration metadata.
+
+Final SDK6.1 static analysis was clean: portrait37.17s, landscape23.57s and online
+controller93.05s. Catalog/Session SDK syntax with `-Werror` also passed. All final
+controllers compiled with `-Werror` before the full package build.
+
+The authenticated read-only production-transport run returned5 initial track-radio
+items and5 continuation items. Proxy GET/HEAD Range checks and the direct65536-byte
+MP3 sample passed using the exact app CA. No radio feedback/account writes were
+added. This does not establish recommendation quality, complete lyrics or phone
+runtime behavior.
+
+The normal build generated4 PNG and4 SVG preview images, HTML gallery and hash
+manifest. Portrait and landscape were visually reviewed; preview input/artifact
+hashes were checked. The separate377773-byte UI-preview ZIP is approximate:
+rectangles come from the same shipped C layout, while fonts/control decoration
+and sample content are rendered offline. It is not UIKit or an emulator.
+Physical audio continuity, lock/unlock timing and flip animation smoothness
+remain unverified on iPhone3GS.

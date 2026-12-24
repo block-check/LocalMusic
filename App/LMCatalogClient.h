@@ -10,4 +10,7 @@
 - (void)playlistTracksForUserID:(NSString *)userID kind:(NSString *)kind completion:(LMAPICompletion)completion;
 - (void)playlistsForUserID:(NSString *)userID completion:(LMAPICompletion)completion;
 - (void)waveTracksAfterID:(NSString *)trackID completion:(LMAPICompletion)completion;
+/* A track-seeded station keeps the same seed across batches. afterID is the
+ * continuation cursor, not a replacement seed. Track IDs may include album IDs. */
+- (void)stationTracksForTrackID:(NSString *)trackID afterID:(NSString *)afterID completion:(LMAPICompletion)completion;
 @end

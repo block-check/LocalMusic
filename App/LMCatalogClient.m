@@ -1,5 +1,6 @@
 #import "LMCatalogClient.h"
 #import <dispatch/dispatch.h>
+#include <string.h>
 
 /* Reuse the existing authenticated exact-host request and JSON envelope reader.
  * This internal declaration adds no alternate credential or transport path. */
@@ -14,6 +15,29 @@ static NSError *LMCatalogError(NSString *message) {
 static NSString *LMCatalogID(id value) {
     if ([value isKindOfClass:[NSNumber class]]) value = [value stringValue];
     return [value isKindOfClass:[NSString class]] && [value length] && [value length] <= 128 ? value : nil;
+}
+static NSString *LMCatalogRadioTrackID(id value) {
+    if ([value isKindOfClass:[NSNumber class]]) {
+        const char *type = [value objCType];
+        if (!type || strchr("fd", type[0]) || value == [NSNumber numberWithBool:YES] || value == [NSNumber numberWithBool:NO]) return nil;
+        value = [value stringValue];
+    }
+    if (![value isKindOfClass:[NSString class]] || ![value length] || [value length] > 39) return nil;
+    NSArray *parts = [value componentsSeparatedByString:@":"];
+    if ([parts count] > 2) return nil;
+    NSString *number = nil;
+    for (NSString *part in parts) {
+        if (![part length] || [part length] > 19) return nil;
+        unsigned long long parsed = 0;
+        for (NSUInteger i = 0; i < [part length]; ++i) {
+            unichar c = [part characterAtIndex:i];
+            if (c < '0' || c > '9' || parsed > (0x7fffffffffffffffULL - (c - '0')) / 10) return nil;
+            parsed = parsed * 10 + c - '0';
+        }
+        if (!parsed) return nil;
+        if (!number) number = [NSString stringWithFormat:@"%llu", parsed];
+    }
+    return number;
 }
 static NSString *LMCatalogEscape(NSString *value) {
     NSData *data = [value dataUsingEncoding:NSUTF8StringEncoding];
@@ -135,6 +159,21 @@ static NSArray *LMCatalogTracks(id records, BOOL wrappers) {
         if (error) { if (completion) completion(nil, error); return; }
         NSArray *tracks = LMCatalogTracks([result isKindOfClass:[NSDictionary class]] ? [result objectForKey:@"sequence"] : nil, YES);
         if (completion) completion(tracks, tracks ? nil : LMCatalogError(@"Yandex returned an unsupported Wave response."));
+    }];
+}
+- (void)stationTracksForTrackID:(NSString *)trackID afterID:(NSString *)afterID completion:(LMAPICompletion)completion {
+    NSString *seed = LMCatalogRadioTrackID(trackID);
+    NSString *cursor = afterID ? LMCatalogRadioTrackID(afterID) : nil;
+    if (!seed || (afterID && !cursor)) { LMCatalogReject(completion, @"Invalid track radio seed or previous track."); return; }
+    /* Read-only legacy station protocol. queue advances the same track station;
+     * passing the seed only in queue would still request the user's My Wave. */
+    NSString *station = [@"track:" stringByAppendingString:seed];
+    NSString *path = [NSString stringWithFormat:@"/rotor/station/%@/tracks?settings2=true", LMCatalogEscape(station)];
+    if (cursor) path = [path stringByAppendingFormat:@"&queue=%@", LMCatalogEscape(cursor)];
+    [[LMAPIClient sharedClient] requestPath:path completion:^(id result, NSError *error) {
+        if (error) { if (completion) completion(nil, error); return; }
+        NSArray *tracks = LMCatalogTracks([result isKindOfClass:[NSDictionary class]] ? [result objectForKey:@"sequence"] : nil, YES);
+        if (completion) completion(tracks, tracks ? nil : LMCatalogError(@"Yandex returned an unsupported track radio response."));
     }];
 }
 @end

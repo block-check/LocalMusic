@@ -1,4 +1,5 @@
 #include "LMPlaybackRecovery.h"
+#include <math.h>
 
 void LMPlaybackRecoveryPlay(LMPlaybackRecovery *state) {
     state->wantsPlayback = true;
@@ -19,11 +20,16 @@ bool LMPlaybackRecoveryActivate(LMPlaybackRecovery *state, bool hasSelection,
     if (!state->inactive) return false;
     if (running) state->stalled = false;
     bool recover = state->inactive && state->wantsPlayback && !state->interrupted &&
-        hasSelection && (preparing || failed || state->stalled);
+        hasSelection && failed;
     state->foregroundCheckPending = state->wantsPlayback && !state->interrupted &&
-        hasSelection && !running && !recover;
+        hasSelection && (preparing || state->stalled || !running) && !recover;
     state->inactive = false;
     return recover;
+}
+bool LMPlaybackRecoveryNeedsRecovery(bool preparing, bool failed, bool stalled,
+                                   bool emptyBuffer, bool paused, double before, double after) {
+    bool advancing = isfinite(before) && isfinite(after) && fabs(after - before) > .05;
+    return failed || preparing || (!advancing && (stalled || emptyBuffer || paused));
 }
 bool LMPlaybackRecoveryTakeReadyCheck(LMPlaybackRecovery *state, bool hasSelection,
                                     bool needsRecovery) {

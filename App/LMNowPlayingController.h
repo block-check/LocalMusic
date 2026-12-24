@@ -8,6 +8,7 @@
 - (BOOL)canToggleLike;
 - (void)refreshLikeState;
 - (void)showArtistsForTrack:(NSDictionary *)track;
+- (void)startWaveFromTrack:(NSDictionary *)track;
 @end
 
 @interface LMNowPlayingController : UIViewController <UITableViewDelegate, UITableViewDataSource> {
@@ -15,6 +16,9 @@
     NSDictionary *_track;
     UIImageView *_artwork;
     LMArtworkLoader *_artworkLoader;
+    NSString *_displayedArtworkURI, *_displayedArtworkTrackID;
+    BOOL _artworkFlipRight, _contentLoaded;
+    UIButton *_waveButton;
     UILabel *_caption;
     UILabel *_artistLabel;
     UILabel *_status;

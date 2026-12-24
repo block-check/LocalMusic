@@ -24,6 +24,10 @@ bool LMPlaybackRecoveryActivate(LMPlaybackRecovery *state, bool hasSelection,
  * buffer is not sufficient. The UIKit caller supplies the combined condition. */
 bool LMPlaybackRecoveryTakeReadyCheck(LMPlaybackRecovery *state, bool hasSelection,
                                     bool needsRecovery);
+/* Observe playback across a grace interval. A transient empty-buffer flag or
+ * stale stalled notification must not restart audio whose clock is advancing. */
+bool LMPlaybackRecoveryNeedsRecovery(bool preparing, bool failed, bool stalled,
+                                   bool emptyBuffer, bool paused, double before, double after);
 void LMPlaybackRecoveryInterruptionBegan(LMPlaybackRecovery *state, bool wasPlaying);
 bool LMPlaybackRecoveryInterruptionEnded(LMPlaybackRecovery *state, bool shouldResume);
 

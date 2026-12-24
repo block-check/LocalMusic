@@ -28,6 +28,15 @@
 - Foreground playback recovery must preserve explicit Pause and healthy
   background audio. Rebuild failed AVPlayer items rather than replaying them;
   bound automatic recovery and invalidate delayed work on new user actions.
+  An empty-buffer/stall flag alone must not replace advancing audio. Observe
+  the playback clock across the foreground grace interval first.
+- Player My Wave uses a fixed `track:<seed>` station; continuation queue IDs
+  do not replace the seed. Persist the optional seed in the playback session.
+- Artwork flips only on a real track change after replacement loading:
+  Previous goes right, other changes left; activation of the same track does
+  not animate. Preserve already decoded artwork on repeated updates.
+- Build previews consume shared LMPlayerLayout geometry and remain visibly
+  labeled approximate/not UIKit. Never represent them as device screenshots.
 - New selections must supersede stalled preparation. My Wave appends history.
 - Local Music is optional behind `--local-library`, excluded by default.
 - Media redirects are explicit: only streaming307/308, at most three hops,

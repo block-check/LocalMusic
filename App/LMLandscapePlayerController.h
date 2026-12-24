@@ -15,6 +15,7 @@
 - (BOOL)canToggleLike;
 - (void)refreshLikeState;
 - (void)showArtistsForTrack:(NSDictionary *)track;
+- (void)startWaveFromTrack:(NSDictionary *)track;
 /* Called once after dismissal; manual=YES means Done, NO means portrait/end. */
 - (void)landscapePlayerDidClose:(LMLandscapePlayerController *)controller manually:(BOOL)manual;
 @end
@@ -28,6 +29,9 @@
     id<LMLandscapePlayerControls> _controls;
     UIImageView *_artwork;
     LMArtworkLoader *_artworkLoader;
+    NSString *_displayedArtworkURI, *_displayedArtworkTrackID;
+    BOOL _artworkFlipRight;
+    UIButton *_waveButton;
     UILabel *_titleLabel, *_artistLabel, *_timeLabel;
     UISlider *_position;
     UIButton *_previousButton, *_playButton, *_nextButton, *_shuffleButton, *_likeButton, *_doneButton;

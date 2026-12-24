@@ -1,14 +1,22 @@
 #import "LMNowPlayingController.h"
 #import "LMContentClient.h"
 #import "LMArtworkLoader.h"
+#import "LMPlaybackQueue.h"
 #import "LMAudioCoordinator.h"
 #import "LMVisualAssets.h"
+#import "LMPlayerLayout.h"
 #import <CoreMedia/CoreMedia.h>
 #import <MediaPlayer/MediaPlayer.h>
 #import <ImageIO/ImageIO.h>
 #import <dispatch/dispatch.h>
 #include <math.h>
 
+static CGRect LMNowRect(LMPlayerRect r) { return CGRectMake(r.x, r.y, r.width, r.height); }
+static NSString *LMNowTime(double seconds) {
+    if (!isfinite(seconds) || seconds < 0) return @"–:––";
+    NSInteger whole = (NSInteger)MIN(seconds, 86400000.0);
+    return [NSString stringWithFormat:@"%ld:%02ld", (long)(whole / 60), (long)(whole % 60)];
+}
 static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString class]] ? value : @""; }
 
 @implementation LMNowPlayingController
@@ -55,6 +63,9 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
+    [_displayedArtworkURI release]; _displayedArtworkURI = nil;
+    [_displayedArtworkTrackID release]; _displayedArtworkTrackID = nil;
+    _contentLoaded = NO;
     self.title = @"";
     self.view.backgroundColor = [UIColor whiteColor];
     UIView *metadata = [[[UIView alloc] initWithFrame:CGRectZero] autorelease];
@@ -85,13 +96,19 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
     [_position addTarget:self action:@selector(scrubCancel) forControlEvents:UIControlEventTouchCancel];
     [metadata addSubview:_position];
     _positionLabel = [[UILabel alloc] initWithFrame:CGRectZero];
-    _positionLabel.font = [UIFont systemFontOfSize:12]; _positionLabel.text = @"0:00";
+    _positionLabel.font = [UIFont systemFontOfSize:12]; _positionLabel.text = @"0:00 / –:––";
     _positionLabel.textAlignment = NSTextAlignmentCenter;
+    _positionLabel.textColor = [UIColor darkGrayColor];
     _positionLabel.adjustsFontSizeToFitWidth = YES;
     [metadata addSubview:_positionLabel];
     _repeatButton = [[LMVisualAssets nativeSizeButtonWithAsset:@"player_repeat_off" label:@"Repeat" target:self action:@selector(toggleRepeat)] retain];
     [metadata addSubview:_repeatButton];
     [self updateRepeatButton];
+    _waveButton = [[UIButton buttonWithType:UIButtonTypeRoundedRect] retain];
+    [_waveButton setTitle:@"My Wave" forState:UIControlStateNormal];
+    _waveButton.titleLabel.font = [UIFont systemFontOfSize:12];
+    [_waveButton addTarget:self action:@selector(startWave) forControlEvents:UIControlEventTouchUpInside];
+    [metadata addSubview:_waveButton];
     _lyricsTable = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
     _lyricsTable.tableHeaderView = metadata;
     _lyricsTable.delegate = self; _lyricsTable.dataSource = self;
@@ -104,29 +121,24 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGFloat width = self.view.bounds.size.width, height = self.view.bounds.size.height;
-    CGFloat cover = MIN(width - 32, MAX(160, height - 170));
+    LMPlayerLayout layout = LMPlayerLayoutMake(width, height);
     _lyricsTable.frame = self.view.bounds;
-    _artwork.frame = CGRectMake((width - cover) / 2, 8, cover, cover);
-    CGFloat y = cover + 12;
-    _caption.frame = CGRectMake(8, y, width - 16, 40);
-    _artistLabel.frame = CGRectMake(8, y + 40, width - 16, 44);
-    _position.frame = CGRectMake(8, y + 88, width - 68, 24);
-    _positionLabel.frame = CGRectMake(width - 52, y + 88, 44, 24);
-    _positionLabel.textAlignment = NSTextAlignmentRight;
-    _repeatButton.frame = CGRectMake(width - 52, y + 116, 44, 44);
-    [self alignRepeatWithTime];
-    _status.frame = CGRectMake(8, y + 164, width - 16, 32);
-    CGFloat lyricsY = y + 200;
+    _artwork.frame = LMNowRect(layout.cover);
+    _caption.frame = LMNowRect(layout.title);
+    _artistLabel.frame = LMNowRect(layout.artist);
+    _position.frame = LMNowRect(layout.progress);
+    _positionLabel.frame = LMNowRect(layout.time);
+    _positionLabel.textAlignment = NSTextAlignmentCenter;
+    _repeatButton.frame = LMNowRect(layout.repeat);
+    [LMVisualAssets alignNativeSizeButton:_repeatButton centerX:22];
+    _waveButton.frame = LMNowRect(layout.wave);
+    _status.frame = LMNowRect(layout.status);
+    CGFloat lyricsY = layout.contentHeight;
     UIView *metadata = _lyricsTable.tableHeaderView;
     if (metadata.frame.size.width != width || metadata.frame.size.height != lyricsY) {
         metadata.frame = CGRectMake(0, 0, width, lyricsY);
         _lyricsTable.tableHeaderView = metadata;
     }
-}
-- (void)alignRepeatWithTime {
-    CGFloat textWidth = MIN(CGRectGetWidth(_positionLabel.bounds), ceil([_positionLabel.text sizeWithFont:_positionLabel.font].width));
-    CGFloat textCenter = CGRectGetMaxX(_positionLabel.frame) - textWidth / 2;
-    [LMVisualAssets alignNativeSizeButton:_repeatButton centerX:textCenter - CGRectGetMinX(_repeatButton.frame)];
 }
 - (void)updateRepeatButton {
     NSInteger mode = [[NSUserDefaults standardUserDefaults] integerForKey:@"repeatMode"];
@@ -147,15 +159,19 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
     if (![NSThread isMainThread]) { [self performSelectorOnMainThread:@selector(repeatChanged:) withObject:notification waitUntilDone:NO]; return; }
     [self updateRepeatButton];
 }
+- (void)startWave { [_actions startWaveFromTrack:_track]; }
 - (void)openArtist { [_actions showArtistsForTrack:_track]; }
 - (void)trackChanged:(NSNotification *)notification {
     id track = notification.object;
     if (![track isKindOfClass:[NSDictionary class]]) return;
+    _artworkFlipRight = [[notification.userInfo objectForKey:@"artworkFlipRight"] boolValue];
+    if (_contentLoaded && [_track isEqual:track]) { [self loadArtwork]; [self updateLikeButton]; return; }
     [_track release]; _track = [track copy];
     if ([self isViewLoaded]) [self loadContent];
     if (_visible) { [_actions refreshLikeState]; [self updateLikeButton]; }
 }
 - (void)loadContent {
+    _contentLoaded = YES;
     NSUInteger generation = ++_generation;
     _highlightedLine = -1; _following = NO;
     [_lines release]; _lines = nil;
@@ -195,6 +211,16 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
     }];
     [self loadArtwork];
 }
+- (void)displayArtwork:(UIImage *)image URI:(NSString *)uri trackID:(NSString *)trackID flipRight:(BOOL)flipRight {
+    BOOL animate = _displayedArtworkURI && uri && (![_displayedArtworkURI isEqual:uri] || ![_displayedArtworkTrackID isEqual:trackID]) && _visible &&
+        [UIApplication sharedApplication].applicationState == UIApplicationStateActive;
+    [_displayedArtworkURI release]; _displayedArtworkURI = [uri copy];
+    [_displayedArtworkTrackID release]; _displayedArtworkTrackID = [trackID copy];
+    if (animate) [UIView transitionWithView:_artwork duration:0.35
+        options:(flipRight ? UIViewAnimationOptionTransitionFlipFromRight : UIViewAnimationOptionTransitionFlipFromLeft) | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowAnimatedContent
+        animations:^{ _artwork.image = image; } completion:nil];
+    else _artwork.image = image;
+}
 - (void)loadArtwork {
     NSUInteger generation = _generation;
     NSString *uri = LMNowText([_track objectForKey:@"coverUri"]);
@@ -202,9 +228,12 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
     if (![uri length] && [albums isKindOfClass:[NSArray class]] && [albums count] && [[albums objectAtIndex:0] isKindOfClass:[NSDictionary class]]) uri = LMNowText([[albums objectAtIndex:0] objectForKey:@"coverUri"]);
     if (!_artworkLoader) _artworkLoader = [[LMArtworkLoader alloc] initWithClient:[LMContentClient sharedClient]];
     NSString *key = [[LMContentParser coverURLForURI:uri error:NULL] absoluteString];
-    if (!key || ![_artworkLoader.URI isEqual:key]) _artwork.image = [UIImage imageNamed:@"Assets/cover_placeholder"];
+    NSString *trackID = [LMPlaybackQueue canonicalTrackID:_track];
+    if (key && [_displayedArtworkURI isEqual:key] && [_displayedArtworkTrackID isEqual:trackID] && _artwork.image) return;
+    BOOL flipRight = _artworkFlipRight;
     [_artworkLoader loadURI:uri completion:^(id data, NSError *error) {
-        if (generation != _generation || error || ![data isKindOfClass:[NSData class]]) return;
+        if (generation != _generation) return;
+        if (error || ![data isKindOfClass:[NSData class]]) { [self displayArtwork:[UIImage imageNamed:@"Assets/cover_placeholder"] URI:nil trackID:nil flipRight:NO]; return; }
         CGImageSourceRef source = CGImageSourceCreateWithData((CFDataRef)data, NULL);
         if (source) {
             NSDictionary *options = [NSDictionary dictionaryWithObjectsAndKeys:
@@ -212,7 +241,7 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
                 (id)kCFBooleanTrue, (id)kCGImageSourceCreateThumbnailWithTransform,
                 [NSNumber numberWithInt:288], (id)kCGImageSourceThumbnailMaxPixelSize, nil];
             CGImageRef image = CGImageSourceCreateThumbnailAtIndex(source, 0, (CFDictionaryRef)options);
-            if (image) { _artwork.image = [UIImage imageWithCGImage:image]; CGImageRelease(image); }
+            if (image) { [self displayArtwork:[UIImage imageWithCGImage:image] URI:key trackID:trackID flipRight:flipRight]; CGImageRelease(image); }
             CFRelease(source);
         }
         if (_artwork.image) {
@@ -270,9 +299,10 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
     _position.enabled = isfinite(duration) && duration > 0;
     if (_position.enabled) _position.maximumValue = (float)duration;
     if (!_seeking) _position.value = (float)seconds;
-    NSInteger whole = MAX(0, (NSInteger)seconds);
-    _positionLabel.text = [NSString stringWithFormat:@"%ld:%02ld", (long)(whole / 60), (long)(whole % 60)];
-    [self alignRepeatWithTime];
+    double total = duration;
+    id metadataDuration = [_track objectForKey:@"durationMs"];
+    if ((!isfinite(total) || total <= 0) && [metadataDuration isKindOfClass:[NSNumber class]] && [metadataDuration doubleValue] > 0) total = [metadataDuration doubleValue] / 1000.0;
+    _positionLabel.text = [NSString stringWithFormat:@"%@ / %@", LMNowTime(MAX(0, seconds)), isfinite(total) && total > 0 ? LMNowTime(total) : @"–:––"];
     NSInteger current = -1;
     for (NSUInteger i = 0; i < [_lines count]; i++) {
         id time = [[_lines objectAtIndex:i] objectForKey:@"time"];
@@ -305,6 +335,7 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
 }
 - (void)dealloc {
     [_artworkLoader cancel]; [_artworkLoader release];
+    [_displayedArtworkURI release]; [_displayedArtworkTrackID release]; [_waveButton release];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [self removeTimer];
     _lyricsTable.delegate = nil; _lyricsTable.dataSource = nil;

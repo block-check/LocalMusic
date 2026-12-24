@@ -128,6 +128,46 @@ static void WaveTests(void) {
     CHECK(failure != nil, "malformed wave rejects instead of silently returning empty");
 }
 
+static void TrackRadioTests(void) {
+    LMCatalogClient *catalog = [LMCatalogClient sharedClient];
+    __block id output = nil; __block NSError *failure = nil;
+    Reset(); [fixtures addObject:@{@"sequence":@[Wrap(Track(@1)),Wrap([NSNull null]),@"bad",Wrap(Track(@2))]}];
+    [catalog stationTracksForTrackID:@"000123:00456" afterID:nil completion:^(id result, NSError *error) { output=result; failure=error; }];
+    CHECK(!failure && [output count]==2,"track radio normalizes sequence and skips missing tracks");
+    CHECK([URL() isEqual:@"https://api.music.yandex.net/rotor/station/track%3A123/tracks?settings2=true"],"track ID seeds the station rather than the user wave queue");
+    CHECK(!Contains(URL(),@"queue=") && !Contains(URL(),@"user%3A"),"initial track radio has no unrelated user station or cursor");CheckOrigin();
+    Reset(); [fixtures addObject:@{@"sequence":@[Wrap(Track(@3))]}];
+    [catalog stationTracksForTrackID:@"123" afterID:@"000789:456" completion:^(id result,NSError *error){output=result;failure=error;}];
+    CHECK(!failure && [output count]==1 && [URL() isEqual:@"https://api.music.yandex.net/rotor/station/track%3A123/tracks?settings2=true&queue=789"],"continuation preserves seed and canonicalizes previous track separately");CheckOrigin();
+    Reset(); [fixtures addObject:@{@"sequence":@[]}];
+    [catalog stationTracksForTrackID:(id)@42 afterID:(id)@43 completion:^(id result,NSError *error){output=result;failure=error;}];
+    CHECK(!failure && [output count]==0 && Contains(URL(),@"track%3A42/tracks?settings2=true&queue=43"),"numeric track IDs accepted and an empty station is a valid response");
+    for(id malformed in @[@{},@{@"sequence":@"bad"},@{@"sequence":[NSNull null]}]) {
+        Reset();[fixtures addObject:malformed];
+        [catalog stationTracksForTrackID:@"123" afterID:nil completion:^(id result,NSError *error){output=result;failure=error;}];
+        CHECK(!output && failure,"malformed track radio response rejected");
+    }
+    Reset(); NSMutableArray *huge=[NSMutableArray array];for(NSUInteger i=0;i<10001;i++)[huge addObject:Wrap(Track(@1))];
+    [fixtures addObject:@{@"sequence":huge}];
+    [catalog stationTracksForTrackID:@"123" afterID:nil completion:^(id result,NSError *error){output=result;failure=error;}];
+    CHECK(!output && failure,"oversized track radio batch rejected with bounded scan");
+    Reset();NSError *network=[NSError errorWithDomain:@"Fixture" code:98 userInfo:nil];[fixtures addObject:network];
+    [catalog stationTracksForTrackID:@"123" afterID:nil completion:^(id result,NSError *error){output=result;failure=error;}];
+    CHECK(!output && failure==network,"track radio preserves network error identity");
+    NSArray *invalid=@[@"",@"0",@"-1",@"1:0",@"1:2:3",@"123&queue=9",@"123/456",@"9223372036854775808",@"1:9223372036854775808",@1.5,[NSNumber numberWithBool:YES],[NSNull null]];
+    for(id value in invalid) {
+        Reset();__block NSUInteger callbacks=0;
+        [catalog stationTracksForTrackID:value afterID:nil completion:^(id result,NSError *error){if(!result && error)callbacks++;}];
+        CHECK(callbacks==1 && requests.count==0,"invalid radio seed rejected before networking");
+        callbacks=0;
+        [catalog stationTracksForTrackID:@"123" afterID:value completion:^(id result,NSError *error){if(!result && error)callbacks++;}];
+        CHECK(callbacks==1 && requests.count==0,"invalid radio continuation rejected before networking");
+    }
+    Reset();token=nil;failure=nil;
+    [catalog stationTracksForTrackID:@"123" afterID:nil completion:^(id result,NSError *error){output=result;failure=error;}];
+    CHECK(!output && failure && requests.count==0,"track radio retains exact API authentication requirements");
+}
+
 static void InvalidInputs(void) {
     LMCatalogClient *catalog = [LMCatalogClient sharedClient];
     __block NSUInteger rejected = 0;
@@ -144,7 +184,7 @@ static void InvalidInputs(void) {
 
 int main(void) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init]; fixtures = [[NSMutableArray alloc] init]; requests = [[NSMutableArray alloc] init];
-    ArtistTests(); AlbumTests(); PlaylistTests(); WaveTests(); InvalidInputs();
+    ArtistTests(); AlbumTests(); PlaylistTests(); WaveTests(); TrackRadioTests(); InvalidInputs();
     printf("Catalog contracts: %d checks, %d failures\n", checks, failures);
     [fixtures release]; [requests release]; [pool drain]; return failures ? 1 : 0;
 }

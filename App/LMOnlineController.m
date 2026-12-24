@@ -388,13 +388,14 @@ static NSString *LMAccountCaptionText(id value) {
     ++_playGeneration;
     [self cancelStreamRequest];
     _waveMode = NO;
+    [_waveSeedTrackID release]; _waveSeedTrackID = nil;
     [_download cancel];
     [_player pause];
     [self stopObservingItem];
     [_player replaceCurrentItemWithPlayerItem:nil];
     [self releaseCachedAudio];
     [[LMDiskCache sharedCache] clear];
-    if (_player) [[NSNotificationCenter defaultCenter] postNotificationName:@"LMNowPlayingChanged" object:nil userInfo:[NSDictionary dictionaryWithObject:_player forKey:@"player"]];
+    if (_player) [[NSNotificationCenter defaultCenter] postNotificationName:@"LMNowPlayingChanged" object:nil userInfo:[NSDictionary dictionaryWithObjectsAndKeys:_player, @"player", [NSNumber numberWithBool:_artworkFlipRight], @"artworkFlipRight", nil]];
     [_proxy stop]; [_proxy release]; _proxy = nil;
     [_queue release]; _queue = nil; _queueIndex = -1;
     [_queueOrigin release]; _queueOrigin = nil;
@@ -534,6 +535,7 @@ static NSString *LMAccountCaptionText(id value) {
 - (void)replaceQueue:(NSArray *)tracks startIndex:(NSInteger)index {
     [self invalidateWaveRequest];
     _waveMode = NO;
+    [_waveSeedTrackID release]; _waveSeedTrackID = nil;
     [_queueOrigin release]; _queueOrigin = [([_likedIDs count] ? @"Liked Tracks" : @"Tracks") copy];
     [_queue release]; _queue = [tracks copy];
     [_playbackQueue release]; _playbackQueue = [[LMPlaybackQueue alloc] initWithTracks:tracks startIndex:index];
@@ -574,15 +576,22 @@ static NSString *LMAccountCaptionText(id value) {
     }];
 }
 - (void)invalidateWaveRequest { ++_waveRequestSerial; _waveLoading = NO; }
-- (void)loadWave {
+- (void)loadWave { [self loadWaveFromTrackID:nil]; }
+- (void)startWaveFromTrack:(NSDictionary *)track {
+    NSString *seed = [LMPlaybackQueue canonicalTrackID:track];
+    if (!seed.length) return;
+    [self loadWaveFromTrackID:seed];
+}
+- (void)loadWaveFromTrackID:(NSString *)seed {
     /* An explicit Collection > My Wave selection starts a fresh station. */
     [self invalidateWaveRequest];
     [self setSearchTypesVisible:NO];
     [self clearLikedPages];
     NSUInteger generation = ++_generation, playback = ++_playGeneration;
+    [self cancelStreamRequest]; [self cancelPendingPrefetch];
     NSUInteger ticket = ++_waveRequestSerial; _waveLoading = YES;
     _message.text = @"Loading My Wave…";
-    [[LMCatalogClient sharedClient] waveTracksAfterID:nil completion:^(id tracks, NSError *error) {
+    LMAPICompletion completion = ^(id tracks, NSError *error) {
         if (ticket != _waveRequestSerial) return;
         _waveLoading = NO;
         if (generation != _generation || playback != _playGeneration) return;
@@ -591,10 +600,13 @@ static NSString *LMAccountCaptionText(id value) {
         [self showTracks:fresh];
         if (![_results count]) return;
         [self replaceQueue:_results startIndex:0]; _waveMode = YES;
+        [_waveSeedTrackID release]; _waveSeedTrackID = [seed copy];
         [_queueOrigin release]; _queueOrigin = [@"My Wave" copy];
         _showingWaveResults = YES;
         [self playIndex:0];
-    }];
+    };
+    if (seed) [[LMCatalogClient sharedClient] stationTracksForTrackID:seed afterID:nil completion:completion];
+    else [[LMCatalogClient sharedClient] waveTracksAfterID:nil completion:completion];
 }
 - (void)extendWave {
     if (!_waveMode || !_playbackQueue.isAtEnd || _waveLoading || _queueIndex < 0 || (NSUInteger)_queueIndex >= _queue.count) return;
@@ -603,7 +615,7 @@ static NSString *LMAccountCaptionText(id value) {
     LMPlaybackQueue *queue = _playbackQueue; NSArray *history = _queue;
     NSString *afterID = [LMPlaybackQueue canonicalTrackID:[history objectAtIndex:(NSUInteger)queue.currentIndex]];
     _message.text = @"Loading more My Wave tracks…";
-    [[LMCatalogClient sharedClient] waveTracksAfterID:afterID completion:^(id tracks, NSError *error) {
+    LMAPICompletion completion = ^(id tracks, NSError *error) {
         if (ticket != _waveRequestSerial) return;
         _waveLoading = NO;
         if (playback != _playGeneration || !_waveMode || queue != _playbackQueue || history != _queue || !queue.isAtEnd) return;
@@ -619,10 +631,14 @@ static NSString *LMAccountCaptionText(id value) {
          * single manual step enters the new tail without applying Repeat One. */
         NSInteger next = [queue nextIndexAutomatically:NO];
         if (next >= 0) [self playIndex:next];
-    }];
+    };
+    if (_waveSeedTrackID) [[LMCatalogClient sharedClient] stationTracksForTrackID:_waveSeedTrackID afterID:afterID completion:completion];
+    else [[LMCatalogClient sharedClient] waveTracksAfterID:afterID completion:completion];
 }
-- (void)playIndex:(NSInteger)index {
+- (void)playIndex:(NSInteger)index { [self playIndex:index flipRight:NO]; }
+- (void)playIndex:(NSInteger)index flipRight:(BOOL)flipRight {
     if (index < 0 || (NSUInteger)index >= [_queue count]) return;
+    _artworkFlipRight = flipRight;
     LMPlaybackRecoveryPlay(&_recovery);
     [self cancelPendingPrefetch];
     [self invalidateWaveRequest];
@@ -715,7 +731,7 @@ static NSString *LMAccountCaptionText(id value) {
     [item addObserver:self forKeyPath:@"status" options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionInitial context:self];
     [_currentTrack release]; _currentTrack = [track copy];
     [self.tableView reloadData];
-    [[NSNotificationCenter defaultCenter] postNotificationName:@"LMNowPlayingChanged" object:track userInfo:[NSDictionary dictionaryWithObject:_player forKey:@"player"]];
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"LMNowPlayingChanged" object:track userInfo:[NSDictionary dictionaryWithObjectsAndKeys:_player, @"player", [NSNumber numberWithBool:_artworkFlipRight], @"artworkFlipRight", nil]];
     if (_recovery.wantsPlayback && !_resumePending && !_resumeSeekInFlight) [_player play];
     _playButton.title = @"Pause";
     _message.text = LMText([track objectForKey:@"title"]);
@@ -735,6 +751,7 @@ static NSString *LMAccountCaptionText(id value) {
     _queueIndex = queue.currentIndex;
     [_queueOrigin release]; _queueOrigin = [[snapshot objectForKey:@"origin"] copy];
     _waveMode = [[snapshot objectForKey:@"wave"] boolValue];
+    [_waveSeedTrackID release]; _waveSeedTrackID = [[snapshot objectForKey:@"waveSeedTrackID"] copy];
     [_currentTrack release]; _currentTrack = [[tracks objectAtIndex:(NSUInteger)_queueIndex] copy];
     if (!_player) _player = [[AVPlayer alloc] init];
     _resumePosition = [[snapshot objectForKey:@"time"] doubleValue];
@@ -752,7 +769,7 @@ static NSString *LMAccountCaptionText(id value) {
     NSTimeInterval time = _resumePending ? _resumePosition : (_player.currentItem ? CMTimeGetSeconds(_player.currentTime) : 0);
     if (!isfinite(time) || time < 0) return;
     if (!_resumePending) _resumePosition = time;
-    [LMPlaybackSession saveTracks:_queue queue:_playbackQueue time:time origin:_queueOrigin ?: @"Tracks" wave:_waveMode directory:[LMPlaybackSession defaultDirectory] error:NULL];
+    [LMPlaybackSession saveTracks:_queue queue:_playbackQueue time:time origin:_queueOrigin ?: @"Tracks" wave:_waveMode waveSeedTrackID:_waveSeedTrackID directory:[LMPlaybackSession defaultDirectory] error:NULL];
 }
 - (void)persistSessionNotification:(NSNotification *)notification { [self savePlaybackSession]; }
 - (void)beginRestoredSeek:(AVPlayerItem *)item {
@@ -846,7 +863,7 @@ static NSString *LMAccountCaptionText(id value) {
     [self notifyLikeState];
 }
 - (void)publishCurrentTrack:(NSNotification *)notification {
-    if (_currentTrack && _player) [[NSNotificationCenter defaultCenter] postNotificationName:@"LMNowPlayingChanged" object:_currentTrack userInfo:[NSDictionary dictionaryWithObject:_player forKey:@"player"]];
+    if (_currentTrack && _player) [[NSNotificationCenter defaultCenter] postNotificationName:@"LMNowPlayingChanged" object:_currentTrack userInfo:[NSDictionary dictionaryWithObjectsAndKeys:_player, @"player", [NSNumber numberWithBool:_artworkFlipRight], @"artworkFlipRight", nil]];
 }
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
     if (context == self) {
@@ -937,7 +954,7 @@ static NSString *LMAccountCaptionText(id value) {
         [self cancelStreamRequest]; [_player.currentItem cancelPendingSeeks]; _queueIndex = index;
         [self showQueueStatus];
         [_player seekToTime:kCMTimeZero toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
-    } else { if (_resumePending && index == _queueIndex) _resumePosition = 0; [self playIndex:index]; }
+    } else { if (_resumePending && index == _queueIndex) _resumePosition = 0; [self playIndex:index flipRight:YES]; }
 }
 - (void)next { [self dismissKeyboard]; NSInteger index = [_playbackQueue nextIndexAutomatically:NO]; if (_playbackQueue && index >= 0) [self playIndex:index]; else if (_waveMode) [self extendWave]; }
 - (void)ended:(NSNotification *)notification {
@@ -975,16 +992,19 @@ static NSString *LMAccountCaptionText(id value) {
     BOOL preparing = _streamRequest || (item && item.status == AVPlayerItemStatusUnknown);
     if (LMPlaybackRecoveryActivate(&_recovery, selection, preparing,
         item.status == AVPlayerItemStatusFailed, _player.rate > 0 && !item.playbackBufferEmpty)) { [self restartCurrentSelection]; return; }
-    if (!_recovery.foregroundCheckPending || !item) return;
+    if (!_recovery.foregroundCheckPending) return;
     NSUInteger generation = _playGeneration;
     NSInteger index = _queueIndex;
-    /* A suspended item can still report Ready before AVPlayer detects the
-     * dead connection. Give normal resumption one chance, then rebuild once. */
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    double before = CMTimeGetSeconds(_player.currentTime);
+    /* A buffer flag may be transient on activation. Observe the playback
+     * clock before replacing a live item, rather than cutting healthy audio. */
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (serial != _foregroundRecoverySerial || generation != _playGeneration ||
             item != _player.currentItem || index != _queueIndex) return;
         BOOL needsRecovery = [UIApplication sharedApplication].applicationState == UIApplicationStateActive &&
-            !_streamRequest && (_player.rate <= 0 || item.playbackBufferEmpty);
+            LMPlaybackRecoveryNeedsRecovery(_streamRequest != nil || item.status == AVPlayerItemStatusUnknown,
+                item.status == AVPlayerItemStatusFailed, _recovery.stalled, item.playbackBufferEmpty,
+                _player.rate <= 0, before, CMTimeGetSeconds(_player.currentTime));
         if (LMPlaybackRecoveryTakeReadyCheck(&_recovery, index >= 0 && (NSUInteger)index < _queue.count,
             needsRecovery)) [self restartCurrentSelection];
     });
@@ -1086,6 +1106,7 @@ static NSString *LMAccountCaptionText(id value) {
     [_download cancel]; [_download release];
     _search.delegate = nil;
     [_search release]; [_message release]; [_results release]; [_queue release];
+    [_waveSeedTrackID release];
     [_playButton release]; [_shuffleButton release]; [_currentTrack release]; [_userID release]; [_accountCaption release];
     [_scope release]; [_resultKind release];
     [_likedIDs release]; [_moreLikedButton release];

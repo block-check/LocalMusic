@@ -161,6 +161,13 @@ NSArray *LMLiveReadOnlyChecks(NSDictionary *selectedTrack) {
     if(cover.length){error=nil;id data=LMLiveAwait(^(LMAPICompletion done){[[LMContentClient sharedClient] coverForURI:cover completion:done];},&error);BOOL valid=[data isKindOfClass:[NSData class]] && [data length]>0 && !error;NSMutableDictionary *report=[NSMutableDictionary dictionaryWithDictionary:Report(@"cover-download",valid,valid?1:0,error)];if([data isKindOfClass:[NSData class]])[report setObject:[NSNumber numberWithUnsignedInteger:[data length]] forKey:@"byteLength"];[reports addObject:report];}
     else [reports addObject:Skip(@"cover-download",@"no-discovered-cover")];
     NSString *trackID=Identifier(Field(selectedTrack,@"id"));
+    if(trackID){
+        error=nil;id station=LMLiveAwait(^(LMAPICompletion done){[catalog stationTracksForTrackID:trackID afterID:nil completion:done];},&error);
+        NSArray *radio=Array(station);[reports addObject:Report(@"track-radio",radio.count>0 && !error,radio.count,error)];
+        NSString *cursor=radio.count?Identifier(Field([radio lastObject],@"id")):nil;
+        if(cursor){error=nil;id continuation=LMLiveAwait(^(LMAPICompletion done){[catalog stationTracksForTrackID:trackID afterID:cursor completion:done];},&error);NSArray *next=Array(continuation);[reports addObject:Report(@"track-radio-continuation",next.count>0 && !error,next.count,error)];}
+        else [reports addObject:Skip(@"track-radio-continuation",@"station-unavailable")];
+    }else [reports addObject:Skip(@"track-radio",@"no-selected-track")];
     if(trackID){error=nil;id url=LMLiveAwait(^(LMAPICompletion done){[api streamURLForTrackID:trackID completion:done];},&error);BOOL valid=[url isKindOfClass:[NSURL class]] && [LMAPIClient isAllowedMediaURL:url] && !error;[reports addObject:Report(@"stream-resolution",valid,valid?1:0,error)];
         if(valid){[reports addObjectsFromArray:LiveProxyChecks(url)];LMLiveRangeProbe *probe=[[[LMLiveRangeProbe alloc] initWithURL:url] autorelease];[NSThread detachNewThreadSelector:@selector(run) toTarget:probe withObject:nil];NSDate *limit=[NSDate dateWithTimeIntervalSinceNow:45];while(!probe.finished && [limit timeIntervalSinceNow]>0){LMLivePumpOnce();[[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];}if(!probe.finished)[probe cancel];[reports addObject:[probe report]];}
         else [reports addObject:Skip(@"media-range-sample",@"stream-unavailable")];

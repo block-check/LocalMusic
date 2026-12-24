@@ -1,12 +1,15 @@
 #import "LMLandscapePlayerController.h"
 #import "LMContentClient.h"
 #import "LMArtworkLoader.h"
+#import "LMPlaybackQueue.h"
 #import "LMVisualAssets.h"
+#import "LMPlayerLayout.h"
 #import <CoreMedia/CoreMedia.h>
 #import <ImageIO/ImageIO.h>
 #import <dispatch/dispatch.h>
 #include <math.h>
 
+static CGRect LMLandscapeRect(LMPlayerRect r) { return CGRectMake(r.x, r.y, r.width, r.height); }
 static NSString *LMLandscapeText(id value) {
     return [value isKindOfClass:[NSString class]] ? value : @"";
 }
@@ -46,6 +49,8 @@ static NSString *LMLandscapeTime(double seconds) {
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
+    [_displayedArtworkURI release]; _displayedArtworkURI = nil;
+    [_displayedArtworkTrackID release]; _displayedArtworkTrackID = nil;
     self.view.backgroundColor = [UIColor whiteColor];
     _artwork = [[UIImageView alloc] initWithFrame:CGRectZero];
     _artwork.contentMode = UIViewContentModeScaleAspectFit;
@@ -87,19 +92,25 @@ static NSString *LMLandscapeTime(double seconds) {
     [self.view addSubview:_shuffleButton];
     _likeButton = [[self button:@"Like" action:@selector(toggleLike)] retain];
     _doneButton = [[self button:@"Done" action:@selector(done)] retain];
+    _waveButton = [[UIButton buttonWithType:UIButtonTypeRoundedRect] retain];
+    [_waveButton setTitle:@"My Wave" forState:UIControlStateNormal];
+    [_waveButton addTarget:self action:@selector(startWave) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:_waveButton];
 }
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGFloat width = self.view.bounds.size.width, height = self.view.bounds.size.height;
     CGFloat gap = 16, cover = MAX(0, MIN(height - 64, width * 0.47 - 2 * gap));
     CGFloat x = cover + 2 * gap, right = MAX(0, width - x - gap);
-    _artwork.frame = CGRectMake(gap, (height - cover) / 2, cover, cover);
+    LMPlayerLayout layout = LMPlayerLayoutMakeLandscape(width, height);
+    _artwork.frame = LMLandscapeRect(layout.cover);
+    _waveButton.frame = LMLandscapeRect(layout.wave);
     _doneButton.frame = CGRectMake(width - 76, 0, 68, 44);
     CGFloat top = MIN(MAX(48, (height - 256) / 2), MAX(0, height - 256));
-    _titleLabel.frame = CGRectMake(x, top, right, 72);
-    _artistLabel.frame = CGRectMake(x, top + 74, right, 40);
-    _position.frame = CGRectMake(x, top + 116, right, 32);
-    _timeLabel.frame = CGRectMake(x, top + 146, right, 20);
+    _titleLabel.frame = LMLandscapeRect(layout.title);
+    _artistLabel.frame = LMLandscapeRect(layout.artist);
+    _position.frame = LMLandscapeRect(layout.progress);
+    _timeLabel.frame = LMLandscapeRect(layout.time);
     CGFloat center = x + right / 2, step = MIN(54.0, (right - 44) / 2);
     _previousButton.frame = CGRectMake(center - step - 22, top + 168, 44, 44);
     _playButton.frame = CGRectMake(center - 22, top + 168, 44, 44);
@@ -192,11 +203,14 @@ static NSString *LMLandscapeTime(double seconds) {
     if (!_visible || [notification.userInfo objectForKey:@"player"] != _player) return;
     if (!notification.object) { [self closeManually:NO]; return; }
     if (![notification.object isKindOfClass:[NSDictionary class]]) return;
+    _artworkFlipRight = [[notification.userInfo objectForKey:@"artworkFlipRight"] boolValue];
+    if ([_track isEqual:notification.object]) { [self loadArtwork]; [self updateLikeState]; return; }
     [_track release]; _track = [notification.object copy];
     _seeking = NO;
     [self loadTrack];
     [self updatePosition:CMTimeGetSeconds(_player.currentTime)];
 }
+- (void)startWave { [_controls startWaveFromTrack:_track]; }
 - (void)loadTrack {
     ++_generation;
     [self updateLikeState];
@@ -219,6 +233,16 @@ static NSString *LMLandscapeTime(double seconds) {
     _artistLabel.accessibilityTraits = canOpen ? UIAccessibilityTraitButton : UIAccessibilityTraitStaticText;
     [self loadArtwork];
 }
+- (void)displayArtwork:(UIImage *)image URI:(NSString *)uri trackID:(NSString *)trackID flipRight:(BOOL)flipRight {
+    BOOL animate = _displayedArtworkURI && uri && (![_displayedArtworkURI isEqual:uri] || ![_displayedArtworkTrackID isEqual:trackID]) && _visible &&
+        [UIApplication sharedApplication].applicationState == UIApplicationStateActive;
+    [_displayedArtworkURI release]; _displayedArtworkURI = [uri copy];
+    [_displayedArtworkTrackID release]; _displayedArtworkTrackID = [trackID copy];
+    if (animate) [UIView transitionWithView:_artwork duration:0.35
+        options:(flipRight ? UIViewAnimationOptionTransitionFlipFromRight : UIViewAnimationOptionTransitionFlipFromLeft) | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowAnimatedContent
+        animations:^{ _artwork.image = image; } completion:nil];
+    else _artwork.image = image;
+}
 - (void)loadArtwork {
     NSUInteger generation = _generation;
     NSString *uri = LMLandscapeText([_track objectForKey:@"coverUri"]);
@@ -226,9 +250,12 @@ static NSString *LMLandscapeTime(double seconds) {
     if (![uri length] && [albums isKindOfClass:[NSArray class]] && [albums count] && [[albums objectAtIndex:0] isKindOfClass:[NSDictionary class]]) uri = LMLandscapeText([[albums objectAtIndex:0] objectForKey:@"coverUri"]);
     if (!_artworkLoader) _artworkLoader = [[LMArtworkLoader alloc] initWithClient:[LMContentClient sharedClient]];
     NSString *key = [[LMContentParser coverURLForURI:uri error:NULL] absoluteString];
-    if (!key || ![_artworkLoader.URI isEqual:key]) _artwork.image = [UIImage imageNamed:@"Assets/cover_placeholder"];
+    NSString *trackID = [LMPlaybackQueue canonicalTrackID:_track];
+    if (key && [_displayedArtworkURI isEqual:key] && [_displayedArtworkTrackID isEqual:trackID] && _artwork.image) return;
+    BOOL flipRight = _artworkFlipRight;
     [_artworkLoader loadURI:uri completion:^(id data, NSError *error) {
-        if (!_visible || _closing || generation != _generation || error || ![data isKindOfClass:[NSData class]]) return;
+        if (!_visible || _closing || generation != _generation) return;
+        if (error || ![data isKindOfClass:[NSData class]]) { [self displayArtwork:[UIImage imageNamed:@"Assets/cover_placeholder"] URI:nil trackID:nil flipRight:NO]; return; }
         CGImageSourceRef source = CGImageSourceCreateWithData((CFDataRef)data, NULL);
         if (!source) return;
         NSDictionary *options = [NSDictionary dictionaryWithObjectsAndKeys:
@@ -236,7 +263,7 @@ static NSString *LMLandscapeTime(double seconds) {
             (id)kCFBooleanTrue, (id)kCGImageSourceCreateThumbnailWithTransform,
             [NSNumber numberWithInt:256], (id)kCGImageSourceThumbnailMaxPixelSize, nil];
         CGImageRef image = CGImageSourceCreateThumbnailAtIndex(source, 0, (CFDictionaryRef)options);
-        if (image) { _artwork.image = [UIImage imageWithCGImage:image]; CGImageRelease(image); }
+        if (image) { [self displayArtwork:[UIImage imageWithCGImage:image] URI:key trackID:trackID flipRight:flipRight]; CGImageRelease(image); }
         CFRelease(source);
     }];
 }
@@ -247,7 +274,10 @@ static NSString *LMLandscapeTime(double seconds) {
     _position.enabled = validDuration;
     if (validDuration) _position.maximumValue = (float)duration;
     if (!_seeking && isfinite(seconds)) _position.value = (float)MAX(0, seconds);
-    _timeLabel.text = [NSString stringWithFormat:@"%@ / %@", LMLandscapeTime(seconds), validDuration ? LMLandscapeTime(duration) : @"–:––"];
+    double total = duration;
+    id metadataDuration = [_track objectForKey:@"durationMs"];
+    if ((!isfinite(total) || total <= 0) && [metadataDuration isKindOfClass:[NSNumber class]] && [metadataDuration doubleValue] > 0) total = [metadataDuration doubleValue] / 1000.0;
+    _timeLabel.text = [NSString stringWithFormat:@"%@ / %@", LMLandscapeTime(seconds), isfinite(total) && total > 0 ? LMLandscapeTime(total) : @"–:––"];
     BOOL playing = _player.rate > 0;
     NSString *asset = playing ? @"player_pause" : @"player_play";
     UIImage *image = [LMVisualAssets image:asset];
@@ -318,6 +348,7 @@ static NSString *LMLandscapeTime(double seconds) {
 }
 - (void)dealloc {
     [_artworkLoader cancel]; [_artworkLoader release];
+    [_displayedArtworkURI release]; [_displayedArtworkTrackID release]; [_waveButton release];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [_orientationTimer invalidate]; [_orientationTimer release];
     if (_ownsOrientationNotifications) [[UIDevice currentDevice] endGeneratingDeviceOrientationNotifications];

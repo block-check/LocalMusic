@@ -78,6 +78,15 @@ static NSDictionary *LMSessionTrack(id raw) {
     NSString *title = LMSessionText([raw objectForKey:@"title"], 1024), *cover = LMSessionCover([raw objectForKey:@"coverUri"]);
     if (title) [track setObject:title forKey:@"title"];
     if (cover) [track setObject:cover forKey:@"coverUri"];
+    id duration = [raw objectForKey:@"durationMs"];
+    if ([duration isKindOfClass:[NSNumber class]] && duration != [NSNumber numberWithBool:YES] && duration != [NSNumber numberWithBool:NO]) {
+        const char *type = [duration objCType];
+        /* Optional API metadata is integral milliseconds, not a boolean or
+         * floating value. Drop malformed duration without losing the queue. */
+        if (type && strchr("cCsSiIlLqQ", type[0]) && [duration longLongValue] > 0 &&
+            [duration unsignedLongLongValue] <= 7ULL * 86400 * 1000)
+            [track setObject:[NSNumber numberWithLongLong:[duration longLongValue]] forKey:@"durationMs"];
+    }
     id hints=[raw objectForKey:@"lyricsInfo"];
     if ([hints isKindOfClass:[NSDictionary class]]) {
         NSMutableDictionary *clean=[NSMutableDictionary dictionary];
@@ -112,6 +121,9 @@ static NSDictionary *LMSessionValidate(id raw, NSData *account) {
     id version = [raw objectForKey:@"version"], tracks = [raw objectForKey:@"tracks"], time = [raw objectForKey:@"time"], wave = [raw objectForKey:@"wave"];
     NSString *origin = LMSessionText([raw objectForKey:@"origin"], 128);
     if (![version isKindOfClass:[NSNumber class]] || [version doubleValue] != 1 || ![tracks isKindOfClass:[NSArray class]] || ![tracks count] || [tracks count] > 1000 || ![time isKindOfClass:[NSNumber class]] || !isfinite([time doubleValue]) || [time doubleValue] < 0 || [time doubleValue] > 7*86400 || ![wave isKindOfClass:[NSNumber class]] || ([wave doubleValue] != 0 && [wave doubleValue] != 1) || !origin || [origin rangeOfString:@"://"].location != NSNotFound) return nil;
+    id seed = [raw objectForKey:@"waveSeedTrackID"];
+    if (seed && (![wave boolValue] || ![seed isKindOfClass:[NSString class]] ||
+        !LMSessionID(seed,NO) || [seed hasPrefix:@"0"])) return nil;
     NSUInteger metadataRecords = [tracks count];
     for (id track in tracks) {
         if (![track isKindOfClass:[NSDictionary class]]) return nil;
@@ -131,7 +143,9 @@ static NSDictionary *LMSessionValidate(id raw, NSData *account) {
     for (id track in tracks) { NSDictionary *item = LMSessionTrack(track); if (!item) return nil; [clean addObject:item]; }
     LMPlaybackQueue *queue = [[[LMPlaybackQueue alloc] initWithTracks:clean sessionState:[raw objectForKey:@"queue"]] autorelease];
     if (!queue) return nil;
-    return [NSDictionary dictionaryWithObjectsAndKeys:@1,@"version",clean,@"tracks",[queue sessionState],@"queue",time,@"time",origin,@"origin",[NSNumber numberWithBool:[wave boolValue]],@"wave",nil];
+    NSMutableDictionary *snapshot = [NSMutableDictionary dictionaryWithObjectsAndKeys:@1,@"version",clean,@"tracks",[queue sessionState],@"queue",time,@"time",origin,@"origin",[NSNumber numberWithBool:[wave boolValue]],@"wave",nil];
+    if (seed) [snapshot setObject:seed forKey:@"waveSeedTrackID"];
+    return snapshot;
 }
 static NSString *LMSessionPath(NSString *directory, BOOL create) {
     if (![directory isKindOfClass:[NSString class]] || ![directory isAbsolutePath]) return nil;
@@ -181,9 +195,13 @@ static BOOL LMSessionBinarySafe(NSData *data) {
     return [paths count] ? [[paths objectAtIndex:0] stringByAppendingPathComponent:@"Application Support/LocalMusic"] : nil;
 }
 + (BOOL)saveTracks:(NSArray *)tracks queue:(LMPlaybackQueue *)queue time:(NSTimeInterval)time origin:(NSString *)origin wave:(BOOL)wave directory:(NSString *)directory error:(NSError **)error {
+    return [self saveTracks:tracks queue:queue time:time origin:origin wave:wave waveSeedTrackID:nil directory:directory error:error];
+}
++ (BOOL)saveTracks:(NSArray *)tracks queue:(LMPlaybackQueue *)queue time:(NSTimeInterval)time origin:(NSString *)origin wave:(BOOL)wave waveSeedTrackID:(NSString *)seed directory:(NSString *)directory error:(NSError **)error {
     NSData *account = LMSessionAccount();
     if (!account || !queue) { if (error) *error = LMSessionError(); return NO; }
-    NSDictionary *raw = [NSDictionary dictionaryWithObjectsAndKeys:@1,@"version",account,@"account",tracks ?: [NSArray array],@"tracks",[queue sessionState],@"queue",[NSNumber numberWithDouble:time],@"time",origin ?: @"",@"origin",[NSNumber numberWithBool:wave],@"wave",nil];
+    NSMutableDictionary *raw = [NSMutableDictionary dictionaryWithObjectsAndKeys:@1,@"version",account,@"account",tracks ?: [NSArray array],@"tracks",[queue sessionState],@"queue",[NSNumber numberWithDouble:time],@"time",origin ?: @"",@"origin",[NSNumber numberWithBool:wave],@"wave",nil];
+    if (seed) [raw setObject:seed forKey:@"waveSeedTrackID"];
     NSDictionary *clean = LMSessionValidate(raw,account);
     if (!clean) { if (error) *error = LMSessionError(); return NO; }
     NSMutableDictionary *stored = [NSMutableDictionary dictionaryWithDictionary:clean]; [stored setObject:account forKey:@"account"];
