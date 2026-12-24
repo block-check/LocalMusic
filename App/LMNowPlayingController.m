@@ -217,7 +217,7 @@ static NSString *LMNowText(id value) { return [value isKindOfClass:[NSString cla
     [_displayedArtworkURI release]; _displayedArtworkURI = [uri copy];
     [_displayedArtworkTrackID release]; _displayedArtworkTrackID = [trackID copy];
     if (animate) [UIView transitionWithView:_artwork duration:0.35
-        options:(flipRight ? UIViewAnimationOptionTransitionFlipFromRight : UIViewAnimationOptionTransitionFlipFromLeft) | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowAnimatedContent
+        options:(flipRight ? UIViewAnimationOptionTransitionFlipFromLeft : UIViewAnimationOptionTransitionFlipFromRight) | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowAnimatedContent
         animations:^{ _artwork.image = image; } completion:nil];
     else _artwork.image = image;
 }
