@@ -4,8 +4,8 @@
 сборка: **0.2.2**, commit `6bb41e6`.
 IPA: `build/releases/LocalMusic-0.2.2.ipa`.
 
-Последняя выпущенная версия: **[0.2.13](https://github.com/block-check/LocalMusic/releases/tag/v0.2.13)**,
-`build/releases/LocalMusic-0.2.13.ipa`, исходники — commit `e86fb85`.
+Последняя выпущенная версия: **[0.2.14](https://github.com/block-check/LocalMusic/releases/tag/v0.2.14)**,
+`build/releases/LocalMusic-0.2.14.ipa`, исходники — commit `f64cbfe`.
 Её новые функции и исправления ожидают проверки на iPhone. Новые замечания ниже не закрываются без подтверждения на телефоне. Свежие замечания пользователя не считаются исправленными
 одним прохождением локальных тестов.
 
@@ -37,7 +37,7 @@ Shuffle: прежнее название `Toggle Shuffle` не показыва�
 | P14 | После блокировки/разблокировки теряется соединение и треки не загружаются. | В IPA 0.2.11: Play пересоздаёт отказавший AVPlayerItem/прокси и сохраняет checkpoint; foreground один раз восстанавливает interrupted preparation/failed/stalled stream, с дополнительной секундной проверкой пустого буфера. Явная Pause/новый выбор отменяют старое восстановление; здоровое background audio не перезапускается. Recovery policy проверена на256 комбинациях и audio interruption ordering, SDK6.1 syntax чистый. Причина конкретного сетевого отказа и реальный lock/unlock на iPhone ещё не подтверждены |
 | P15 | Во время воспроизведения выход из приложения и возврат ненадолго прерывает трек. Пользователь отмечает, что это лучше прежней потери соединения. | В IPA 0.2.13: вместо немедленной замены по buffer/stall-флагу добавлено трёхсекундное наблюдение за движением playback clock; работающий поток сохраняется. Повторный current-track update не перезагружает lyrics и не декодирует уже показанную обложку. Фактическая пауза/нагрузка на iPhone ещё не измерены |
 | P16 | Снятый лайк возвращается в Liked Tracks после принудительного закрытия приложения и нового старта списка. | В IPA 0.2.13: восстановленная session-очередь отделена от свежего liked list; confirmed unlike и readback после неопределённого ответа согласуют paging/строки, late callbacks проверяют serial/revision. Next/repeat/prefetch фильтруются только для liked-origin; неизвестные refs блокируют старую traversal до ответа. Текущий трек и Previous restart сохраняются; shuffle и очереди>1000 поддержаны NSCopying. Liked433/0, Queue6549/0, SDK syntax чистый. Физический force-quit ещё не проверен |
-| P17 | При Next/Previous страница Player долго остаётся на прежнем треке до готовности аудио; непонятно, сработало ли нажатие. Кэшированные обложка/слова должны показываться без полного MP3. | В IPA0.2.14 (готов к публикации): metadata selection публикуется до cache/API аудио, старый AVPlayerItem отделяется, состояния preparing/buffering/ready разделены. Content253/0, включая cached metadata без MP3, selection32/0; native spinner, отмена старых lyrics, запрет seek до Ready. Физический timing3GS ещё не проверен |
+| P17 | При Next/Previous страница Player долго остаётся на прежнем треке до готовности аудио; непонятно, сработало ли нажатие. Кэшированные обложка/слова должны показываться без полного MP3. | В IPA0.2.14: metadata selection публикуется до cache/API аудио, старый AVPlayerItem отделяется, состояния preparing/buffering/ready разделены. Content253/0, включая cached metadata без MP3, selection32/0; native spinner, отмена старых lyrics, запрет seek до Ready. Физический timing3GS ещё не проверен |
 
 ## Интерфейс и функции
 
