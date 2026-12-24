@@ -1,9 +1,13 @@
 # Player layout previews
 
 Every normal build runs `tools/render_ui_previews.py` and writes
-`build/previews/index.html`, SVG/PNG images and a hash manifest. Open the HTML
-locally to review portrait, scrolled portrait controls and landscape without
-installing the IPA. Build artifacts remain outside Git.
+`build/previews/VERSION/index.html`, SVG/PNG images and a hash manifest.
+`build/previews/index.html` lists the version galleries, newest first. New
+versions leave earlier directories intact; rebuilding the same version refreshes
+only that version's working previews. Open the HTML locally to review portrait,
+scrolled controls and landscape without installing the IPA. Build artifacts
+remain outside Git. The first archived preview is0.2.12; earlier builds did not
+generate these previews.
 
 These are **approximate layout previews, not UIKit screenshots**. Both UIKit
 controllers and the renderer call the same production `LMPlayerLayout.c`

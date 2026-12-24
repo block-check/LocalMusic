@@ -153,11 +153,11 @@ def main():
                 'compiled_sources': [str(source.relative_to(ROOT)) for source in sources],
                 'signing_entitlements': entitlements,
                 'device_status': 'NOT_TESTED_ON_IOS'}
-    from render_ui_previews import generate as generate_ui_previews
+    from render_ui_previews import generate_versioned as generate_ui_previews
     preview = generate_ui_previews(out / 'previews')
     if source_hashes(args.profile) != inputs:
         raise RuntimeError('Source changed during preview rendering; rebuild after source freeze')
-    manifest['ui_previews'] = {'kind': preview['kind'], 'directory': 'previews',
+    manifest['ui_previews'] = {'kind': preview['kind'], 'directory': 'previews/' + preview['version'],
                               'artifact_sha256': preview['artifact_sha256']}
     (out / 'build-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
     print('Created', ipa)

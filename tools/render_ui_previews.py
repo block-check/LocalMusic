@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import subprocess
 import tempfile
@@ -237,12 +238,32 @@ def generate(output, png='auto'):
     return manifest
 
 
+def write_history_index(output):
+    output = Path(output)
+    versions = [p.name for p in output.iterdir() if p.is_dir() and not p.is_symlink()
+                and re.fullmatch(r'[0-9]+(?:\.[0-9]+)*', p.name) and (p/'index.html').is_file()]
+    versions.sort(key=lambda value: tuple(map(int,value.split('.'))),reverse=True)
+    links = ''.join('<li><a href="%s/index.html">LocalMusic %s</a></li>' % (v,v) for v in versions)
+    (output/'index.html').write_text('<!doctype html><meta charset="utf-8"><title>LocalMusic preview history</title>'
+        '<h1>Player preview history</h1><p>Approximate layouts, not UIKit screenshots.</p><ul>'+links+'</ul>')
+
+
+def generate_versioned(output, png='auto'):
+    version = plistlib.loads((ROOT/'App/Info.plist').read_bytes())['CFBundleShortVersionString']
+    if not isinstance(version,str) or not re.fullmatch(r'[0-9]+(?:\.[0-9]+)*',version):
+        raise ValueError('Preview version must be a dotted numeric application version.')
+    output = Path(output)
+    manifest = generate(output/version,png)
+    write_history_index(output)
+    return manifest
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, default=ROOT/'build/previews')
     parser.add_argument('--png', choices=('auto','required','off'),default='auto')
     args = parser.parse_args()
-    generate(args.output,args.png)
+    generate_versioned(args.output,args.png)
 
 
 if __name__ == '__main__':
